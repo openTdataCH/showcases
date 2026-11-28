@@ -84,6 +84,9 @@ def main():
             if gtfs_rt_file_path.suffix == '.pb':
                 snapshot_data = gtfs_rt_file_path.read_bytes()
                 gtfs_rt_response = GTFS_RT_Response.from_gtfs_rt_pb(snapshot_data)
+            else:
+                gtfs_rt_json = load_json_from_file(gtfs_rt_file_path)
+                gtfs_rt_response = GTFS_RT_Response.from_gtfs_rt_json(gtfs_rt_json)
 
             feed_version = gtfs_rt_response.header.feedVersion
             gtfs_catalog_item = gtfs_controller.gtfs_dbs_report.lookup_by_feed_verson(feed_version)
