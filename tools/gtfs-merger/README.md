@@ -2,6 +2,8 @@
 
 Merge two GTFS folders into one output folder. GTFS1 is the earlier dataset and GTFS2 is the later dataset.
 
+This merger is intended for consecutive Swiss GTFS timetable publications, such as the current and upcoming timetables. Use the current timetable as GTFS1 and the upcoming timetable as GTFS2. The merge rules assume a shared agency and stop ID scheme; merging arbitrary feeds from different providers is not supported.
+
 ## Merge rules
 
 Output columns and their order come from `gtfs_schema_path` in `gtfs_merger/config.yml`.
