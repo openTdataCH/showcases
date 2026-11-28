@@ -1,7 +1,7 @@
 resource_paths:
   app_path: "[APP_PATH]"
   dotenv_path: "[APP_PATH]/../../.env"
-  gtfs_rt_snapshot: "[APP_PATH]/data/gtfs-rt-snapshot/[YEAR]/[MONTH]/[DAY]/GTFS_RT-[YEAR]-[MONTH]-[DAY]-[HHMM].json"
+  gtfs_rt_snapshot: "[APP_PATH]/data/gtfs-rt-snapshot/[YEAR]/[MONTH]/[DAY]/GTFS_RT-[YEAR]-[MONTH]-[DAY]-[HHMM].pb"
   gtfs_db: "[APP_PATH]/data/gtfs-static-dbs/[GTFS_FILENAME]"
   gtfs_dbs_json_path: "[APP_PATH]/data/gtfs-static-dbs/gtfs-static-dbs.json"
   gtfs_static_query_cache_path: "[APP_PATH]/data/gtfs-rt-static-compare-tmp"
@@ -12,7 +12,7 @@ resource_paths:
     select_active_trips_agency_rt_mode_light: "[APP_PATH]/compare_gtfs_rt_static/sql/select_active_trips_agency_rt_mode_light.sql"
 
 opentransportdata:
-  gtfs_rt_url: https://api.opentransportdata.swiss/la/gtfs-rt?format=JSON
+  gtfs_rt_url: https://api.opentransportdata.swiss/la/gtfs-rt
 
 # following days are still included in drop line computation even though they had errors
 map_days_ignore_dropline_error:
