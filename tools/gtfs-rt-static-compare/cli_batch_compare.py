@@ -10,7 +10,7 @@ from datetime import datetime
 from compare_gtfs_rt_static.gtfs_controller import GTFS_Controller
 from compare_gtfs_rt_static.gtfs_db import GTFS_DB, DayTripData
 from compare_gtfs_rt_static.helpers.json_helpers import load_json_from_file
-from compare_gtfs_rt_static.models.gtfs_rt import GTFS_RT_Response
+from compare_gtfs_rt_static.models.gtfs_rt_response import GTFS_RT_Response
 from compare_gtfs_rt_static.helpers.log_helpers import format_path, log_message
 
 file_match_regexp = r"GTFS_RT-([0-9]{4}-[0-9]{2}-[0-9]{2})-([0-9]{4})\."
@@ -35,11 +35,10 @@ def main():
     print()
 
     map_gtfs_rt_file_paths: dict[str, List[Path]] = {}
-    for gtfs_rt_file_path in gtfs_rt_snapshot_files_path.rglob('*.json*'):
-        keep_file = False
-        if gtfs_rt_file_path.name.startswith(f'GTFS_RT-{report_date_filter}'):
-            keep_file = True
-        if not keep_file:
+    for gtfs_rt_file_path in gtfs_rt_snapshot_files_path.rglob('GTFS_RT-*'):
+        if not gtfs_rt_file_path.name.startswith(f'GTFS_RT-{report_date_filter}'):
+            continue
+        if not gtfs_rt_file_path.name.endswith(('.pb', '.json', '.json.gz')):
             continue
         
         file_matches = re.match(file_match_regexp, gtfs_rt_file_path.name)
@@ -82,8 +81,9 @@ def main():
             file_hhmm = file_matches[2]
             file_dt = datetime.strptime(f'{file_date_f} {file_hhmm}', '%Y-%m-%d %H%M')
 
-            gtfs_rt_json = load_json_from_file(gtfs_rt_file_path)
-            gtfs_rt_response = GTFS_RT_Response.from_gtfs_rt_json(gtfs_rt_json)
+            if gtfs_rt_file_path.suffix == '.pb':
+                snapshot_data = gtfs_rt_file_path.read_bytes()
+                gtfs_rt_response = GTFS_RT_Response.from_gtfs_rt_pb(snapshot_data)
 
             feed_version = gtfs_rt_response.header.feedVersion
             gtfs_catalog_item = gtfs_controller.gtfs_dbs_report.lookup_by_feed_verson(feed_version)
