@@ -1,4 +1,5 @@
 import express, { type ErrorRequestHandler } from 'express';
+import { getGtfsSnapshot } from './gtfs-db.ts';
 
 interface ApiErrorDetails {
   code: string;
@@ -44,6 +45,42 @@ const app = express();
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
+});
+
+app.get('/feed_info', (req, res) => {
+  const requestedDay = req.query.gtfs_day;
+  if (requestedDay !== undefined) {
+    if (!isGtfsDay(requestedDay)) {
+      throw new ApiError(400, 'invalid_gtfs_day', 'Provide one valid gtfs_day in YYYY-MM-DD format.');
+    }
+  }
+
+  const snapshot = getGtfsSnapshot(requestedDay);
+  if (snapshot === undefined) {
+    let message = 'No GTFS database is currently available.';
+    if (requestedDay !== undefined) {
+      message = `No GTFS database is available for ${requestedDay}.`;
+    }
+    throw new ApiError(404, 'gtfs_snapshot_unavailable', message, requestedDay);
+  }
+
+  const { database, gtfsDay } = snapshot;
+  const table = database.prepare("SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = 'feed_info'").get();
+  if (table === undefined) {
+    throw new ApiError(404, 'feed_info_missing', 'This GTFS snapshot has no feed_info table.', gtfsDay);
+  }
+
+  const rows = database.prepare('SELECT * FROM main.feed_info LIMIT 2').all();
+  if (rows.length !== 1) {
+    let rowCount = 'more than one row';
+    if (rows.length === 0) {
+      rowCount = 'zero rows';
+    }
+    const message = `Expected exactly one row in feed_info, but found ${rowCount}.`;
+    throw new ApiError(422, 'invalid_feed_info_row_count', message, gtfsDay);
+  }
+
+  res.json(rows[0]);
 });
 
 const handleError: ErrorRequestHandler = (error: unknown, req, res, next) => {
