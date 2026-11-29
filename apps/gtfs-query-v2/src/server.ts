@@ -114,7 +114,13 @@ app.get('/feed_info', (req, res) => {
 app.get('/agency', (req, res) => {
   const snapshot = requireGtfsSnapshot(req.query.gtfs_day);
   requireGtfsTable(snapshot, 'agency');
-  const rows = snapshot.database.prepare('SELECT ROWID AS ROWID, * FROM main.agency').all();
+  requireGtfsTable(snapshot, 'link_agency');
+  const sql = `
+    SELECT agency.ROWID AS ROWID, agency.*, link_agency.has_gtfs_rt, link_agency.day_bits
+    FROM main.agency AS agency
+    INNER JOIN main.link_agency AS link_agency ON link_agency.agency_id = agency.agency_id
+  `;
+  const rows = snapshot.database.prepare(sql).all();
   res.json({
     metadata: {
       gtfs_day: snapshot.gtfsDay,
