@@ -43,6 +43,25 @@ if (process.env.PORT) {
 
 const app = express();
 
+app.use((req, res, next) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  if (req.method === 'OPTIONS') {
+    const requestedMethod = req.get('Access-Control-Request-Method');
+    if (requestedMethod !== undefined) {
+      res.set('Access-Control-Allow-Methods', 'GET, HEAD');
+      res.vary('Access-Control-Request-Headers');
+      const requestedHeaders = req.get('Access-Control-Request-Headers');
+      if (requestedHeaders !== undefined) {
+        res.set('Access-Control-Allow-Headers', requestedHeaders);
+      }
+      res.status(204).end();
+      return;
+    }
+  }
+
+  next();
+});
+
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
 });
