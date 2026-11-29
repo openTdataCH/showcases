@@ -22,6 +22,12 @@ export interface GtfsSnapshot {
   database: DatabaseSync;
 }
 
+export interface GtfsSnapshotFile {
+  gtfsDay: string;
+  path: string;
+  stats: Stats;
+}
+
 const databaseDirectory = fileURLToPath(new URL('../data/gtfs-static-dbs/', import.meta.url));
 const catalogPath = resolve(databaseDirectory, 'gtfs-static-dbs.json');
 const catalogCheckIntervalMs = 60_000;
@@ -131,7 +137,7 @@ function refreshCatalog() {
   nextCatalogCheckAt = now + catalogCheckIntervalMs;
 }
 
-export function getGtfsSnapshot(requestedDay?: string): GtfsSnapshot | undefined {
+export function getGtfsSnapshotFile(requestedDay?: string): GtfsSnapshotFile | undefined {
   refreshCatalog();
 
   let gtfsDay = requestedDay;
@@ -143,12 +149,24 @@ export function getGtfsSnapshot(requestedDay?: string): GtfsSnapshot | undefined
     return undefined;
   }
 
+  const stats = statSync(path, { throwIfNoEntry: false });
+  if (stats === undefined) {
+    return undefined;
+  }
+  return { gtfsDay, path, stats };
+}
+
+export function openGtfsSnapshot(snapshotFile: GtfsSnapshotFile): GtfsSnapshot {
+  const { gtfsDay, path, stats } = snapshotFile;
   let connection = connections.get(path);
-  if (connection === undefined) {
-    const stats = statSync(path, { throwIfNoEntry: false });
-    if (stats === undefined) {
-      return undefined;
+  if (connection !== undefined) {
+    if (!isSameFile(connection.stats, stats)) {
+      closeConnection(path, connection);
+      connection = undefined;
     }
+  }
+
+  if (connection === undefined) {
     const database = new DatabaseSync(path, { readOnly: true });
     connection = { database, stats };
   } else {

@@ -1,5 +1,6 @@
 import express, { type ErrorRequestHandler } from 'express';
-import { getGtfsSnapshot, type GtfsSnapshot } from './gtfs-db.ts';
+import { getGtfsSnapshotFile, openGtfsSnapshot, type GtfsSnapshot, type GtfsSnapshotFile } from './gtfs-db.ts';
+import { getOrBuildStopsResponse, getStopsCachePath, sendCachedStops, sendStopsResponse } from './stops-cache.ts';
 
 interface ApiErrorDetails {
   code: string;
@@ -35,14 +36,14 @@ function isGtfsDay(value: unknown): value is string {
   return value === formattedDay;
 }
 
-function requireGtfsSnapshot(requestedDay: unknown): GtfsSnapshot {
+function requireGtfsSnapshotFile(requestedDay: unknown): GtfsSnapshotFile {
   if (requestedDay !== undefined) {
     if (!isGtfsDay(requestedDay)) {
       throw new ApiError(400, 'invalid_gtfs_day', 'Provide one valid gtfs_day in YYYY-MM-DD format.');
     }
   }
 
-  const snapshot = getGtfsSnapshot(requestedDay);
+  const snapshot = getGtfsSnapshotFile(requestedDay);
   if (snapshot === undefined) {
     let message = 'No GTFS database is currently available.';
     if (requestedDay !== undefined) {
@@ -52,6 +53,11 @@ function requireGtfsSnapshot(requestedDay: unknown): GtfsSnapshot {
   }
 
   return snapshot;
+}
+
+function requireGtfsSnapshot(requestedDay: unknown): GtfsSnapshot {
+  const snapshotFile = requireGtfsSnapshotFile(requestedDay);
+  return openGtfsSnapshot(snapshotFile);
 }
 
 function requireGtfsTable(snapshot: GtfsSnapshot, tableName: string) {
@@ -143,17 +149,28 @@ app.get('/routes', (req, res) => {
   });
 });
 
-app.get('/stops', (req, res) => {
-  const snapshot = requireGtfsSnapshot(req.query.gtfs_day);
-  requireGtfsTable(snapshot, 'stops');
-  const rows = snapshot.database.prepare('SELECT ROWID AS ROWID, * FROM main.stops').all();
-  res.json({
-    metadata: {
-      gtfs_day: snapshot.gtfsDay,
-      rows_no: rows.length
-    },
-    rows
+app.get('/stops', async (req, res) => {
+  const snapshotFile = requireGtfsSnapshotFile(req.query.gtfs_day);
+  const cachePath = getStopsCachePath(snapshotFile.gtfsDay);
+  const sentCachedResponse = await sendCachedStops(req, res, cachePath);
+  if (sentCachedResponse) {
+    return;
+  }
+
+  const body = await getOrBuildStopsResponse(cachePath, () => {
+    const snapshot = requireGtfsSnapshot(snapshotFile.gtfsDay);
+    requireGtfsTable(snapshot, 'stops');
+    const rows = snapshot.database.prepare('SELECT ROWID AS ROWID, * FROM main.stops').all();
+    const body = JSON.stringify({
+      metadata: {
+        gtfs_day: snapshot.gtfsDay,
+        rows_no: rows.length
+      },
+      rows
+    });
+    return body;
   });
+  sendStopsResponse(req, res, body);
 });
 
 const handleError: ErrorRequestHandler = (error: unknown, req, res, next) => {
