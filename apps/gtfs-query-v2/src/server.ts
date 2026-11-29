@@ -1,5 +1,4 @@
 import express, { type ErrorRequestHandler } from 'express';
-import { getGtfsSnapshot } from './gtfs-databases.ts';
 
 interface ApiErrorDetails {
   code: string;
