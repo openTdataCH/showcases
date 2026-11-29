@@ -6,9 +6,15 @@
     "node": "26.x"
   },
   "scripts": {
-    "start": "node src/server.js"
+    "start": "node src/server.ts",
+    "typecheck": "tsc"
   },
   "dependencies": {
     "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.4",
+    "typescript": "^5.9.3"
   }
 }
