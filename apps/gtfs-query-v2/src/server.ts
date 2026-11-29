@@ -1,5 +1,5 @@
 import express, { type ErrorRequestHandler } from 'express';
-import { getGtfsSnapshot } from './gtfs-db.ts';
+import { getGtfsSnapshot, type GtfsSnapshot } from './gtfs-db.ts';
 
 interface ApiErrorDetails {
   code: string;
@@ -35,6 +35,33 @@ function isGtfsDay(value: unknown): value is string {
   return value === formattedDay;
 }
 
+function requireGtfsSnapshot(requestedDay: unknown): GtfsSnapshot {
+  if (requestedDay !== undefined) {
+    if (!isGtfsDay(requestedDay)) {
+      throw new ApiError(400, 'invalid_gtfs_day', 'Provide one valid gtfs_day in YYYY-MM-DD format.');
+    }
+  }
+
+  const snapshot = getGtfsSnapshot(requestedDay);
+  if (snapshot === undefined) {
+    let message = 'No GTFS database is currently available.';
+    if (requestedDay !== undefined) {
+      message = `No GTFS database is available for ${requestedDay}.`;
+    }
+    throw new ApiError(404, 'gtfs_snapshot_unavailable', message, requestedDay);
+  }
+
+  return snapshot;
+}
+
+function requireGtfsTable(snapshot: GtfsSnapshot, tableName: string) {
+  const table = snapshot.database.prepare("SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = ?").get(tableName);
+  if (table === undefined) {
+    const message = `This GTFS snapshot has no ${tableName} table.`;
+    throw new ApiError(404, `${tableName}_missing`, message, snapshot.gtfsDay);
+  }
+}
+
 const host = '127.0.0.1';
 let port = 3000;
 if (process.env.PORT) {
@@ -67,27 +94,9 @@ app.get('/health', (req, res) => {
 });
 
 app.get('/feed_info', (req, res) => {
-  const requestedDay = req.query.gtfs_day;
-  if (requestedDay !== undefined) {
-    if (!isGtfsDay(requestedDay)) {
-      throw new ApiError(400, 'invalid_gtfs_day', 'Provide one valid gtfs_day in YYYY-MM-DD format.');
-    }
-  }
-
-  const snapshot = getGtfsSnapshot(requestedDay);
-  if (snapshot === undefined) {
-    let message = 'No GTFS database is currently available.';
-    if (requestedDay !== undefined) {
-      message = `No GTFS database is available for ${requestedDay}.`;
-    }
-    throw new ApiError(404, 'gtfs_snapshot_unavailable', message, requestedDay);
-  }
-
+  const snapshot = requireGtfsSnapshot(req.query.gtfs_day);
+  requireGtfsTable(snapshot, 'feed_info');
   const { database, gtfsDay } = snapshot;
-  const table = database.prepare("SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = 'feed_info'").get();
-  if (table === undefined) {
-    throw new ApiError(404, 'feed_info_missing', 'This GTFS snapshot has no feed_info table.', gtfsDay);
-  }
 
   const rows = database.prepare('SELECT * FROM main.feed_info LIMIT 2').all();
   if (rows.length !== 1) {
@@ -100,6 +109,19 @@ app.get('/feed_info', (req, res) => {
   }
 
   res.json(rows[0]);
+});
+
+app.get('/agency', (req, res) => {
+  const snapshot = requireGtfsSnapshot(req.query.gtfs_day);
+  requireGtfsTable(snapshot, 'agency');
+  const rows = snapshot.database.prepare('SELECT ROWID AS ROWID, * FROM main.agency').all();
+  res.json({
+    metadata: {
+      gtfs_day: snapshot.gtfsDay,
+      rows_no: rows.length
+    },
+    rows
+  });
 });
 
 const handleError: ErrorRequestHandler = (error: unknown, req, res, next) => {

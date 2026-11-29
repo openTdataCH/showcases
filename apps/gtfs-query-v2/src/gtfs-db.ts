@@ -17,7 +17,7 @@ interface DatabaseConnection {
   stats: Stats;
 }
 
-interface GtfsSnapshot {
+export interface GtfsSnapshot {
   gtfsDay: string;
   database: DatabaseSync;
 }
