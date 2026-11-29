@@ -143,6 +143,19 @@ app.get('/routes', (req, res) => {
   });
 });
 
+app.get('/stops', (req, res) => {
+  const snapshot = requireGtfsSnapshot(req.query.gtfs_day);
+  requireGtfsTable(snapshot, 'stops');
+  const rows = snapshot.database.prepare('SELECT ROWID AS ROWID, * FROM main.stops').all();
+  res.json({
+    metadata: {
+      gtfs_day: snapshot.gtfsDay,
+      rows_no: rows.length
+    },
+    rows
+  });
+});
+
 const handleError: ErrorRequestHandler = (error: unknown, req, res, next) => {
   if (res.headersSent) {
     next(error);
