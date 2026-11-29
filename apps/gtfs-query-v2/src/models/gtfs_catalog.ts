@@ -1,0 +1,1 @@
+../../../_shared/ts/models/gtfs_catalog.ts
