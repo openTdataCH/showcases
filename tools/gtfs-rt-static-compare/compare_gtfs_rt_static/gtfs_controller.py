@@ -6,9 +6,6 @@ from typing import TypedDict, Union
 
 from datetime import datetime, date
 
-import gzip
-import shutil
-
 from .helpers.config_helpers import load_yaml_config
 from .helpers.gtfs_helpers import compute_gtfs_db_filename
 from .helpers.json_helpers import load_json_from_file, export_json_to_file
@@ -126,9 +123,6 @@ class GTFS_Controller:
         report_url = f'https://tools.opentransportdata.swiss/atlas-route-compare-gtfs/gtfs-rt-static-compare-report/{dt_year}/{dt_month}/{dt_day}/{report_path.name}';
         print(f'Report URL          : {report_url}')
         print(header_separator_s)
-        
-        log_message('... cleaning up, archive(gzip) resource')
-        self._cleanup_resource(gtfs_rt_snapshot_path)
         
         log_message('... DONE')
         print(header_separator_s)
@@ -344,17 +338,6 @@ class GTFS_Controller:
         return report_stats
     # _compare_file_gtfs_rt_static
     
-    # keep a GZIP version of the snapshot
-    def _cleanup_resource(self, resource_path):
-        gzip_path = f'{resource_path}.gz'
-        
-        with open(resource_path, 'rb') as f_in:
-            with gzip.open(gzip_path, 'wb') as f_out:
-                shutil.copyfileobj(f_in, f_out)
-        # with
-        
-        os.remove(resource_path)
-        
     def _fetch_latest_gtfs_rt(self):
         print(header_separator_s)
         log_message(f'START FETCH LATEST GTFS-RT')
