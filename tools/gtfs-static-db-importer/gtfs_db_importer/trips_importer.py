@@ -223,12 +223,16 @@ class TripsImporter:
     def check_trips_day_minutes(self):
         log_message('START check trips times and day minutes')
 
-        missing_times_condition = '''
-            departure_time IS NULL OR LENGTH(TRIM(departure_time)) = 0
-            OR arrival_time IS NULL OR LENGTH(TRIM(arrival_time)) = 0
-            OR departure_day_minutes IS NULL OR departure_day_minutes = -1
-            OR arrival_day_minutes IS NULL OR arrival_day_minutes = -1
-        '''
+        trips_column_names = self._context.db_engine.map_columns_metadata['trips']['names']
+        missing_times_conditions = [
+            'departure_day_minutes IS NULL OR departure_day_minutes = -1',
+            'arrival_day_minutes IS NULL OR arrival_day_minutes = -1',
+        ]
+        for column_name in ('departure_time', 'arrival_time'):
+            if column_name in trips_column_names:
+                missing_times_conditions.append(f'{column_name} IS NULL OR LENGTH(TRIM({column_name})) = 0')
+
+        missing_times_condition = ' OR '.join(missing_times_conditions)
         db_cursor = self._context.db_engine.get_cursor()
         try:
             db_cursor.execute(f'SELECT COUNT(*) AS trips_count FROM trips WHERE {missing_times_condition}')
@@ -244,8 +248,7 @@ class TripsImporter:
                 trip_ids_s = ', '.join(trip_ids)
                 formatted_missing_trips_count = f'{missing_trips_count:,}'.replace(',', "'")
                 raise ValueError(
-                    f'{formatted_missing_trips_count} trips have missing departure_time/arrival_time '
-                    f'or NULL/-1 departure_day_minutes/arrival_day_minutes after updating trips. '
+                    f'{formatted_missing_trips_count} trips have missing times or day minutes after updating trips. '
                     f'Example trip IDs: {trip_ids_s}'
                 )
         finally:
