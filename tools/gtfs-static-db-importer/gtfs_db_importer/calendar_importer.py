@@ -2,7 +2,7 @@ import csv
 import datetime
 from contextlib import closing
 from pathlib import Path
-from typing import Dict, Set, cast
+from typing import Dict, Iterator, Set, cast
 
 from .helpers.csv_updater import CSV_Updater
 from .helpers.file_helpers import compute_file_rows_no
@@ -41,10 +41,31 @@ class CalendarImporter:
         if not calendar_path.is_file() and not calendar_dates_path.is_file():
             raise ValueError('At least one of calendar.txt or calendar_dates.txt is required')
 
-        # Load only exceptions within the inclusive import range into calendar_dates.
-        self._import_calendar_dates(calendar_dates_path)
+        db_engine = self._context.db_engine
+        if 'calendar_dates' in db_engine.tables:
+            self._import_calendar_dates(calendar_dates_path)
+            self._import_calendar_rows(calendar_path)
+            db_engine.run_sql("""
+                DELETE FROM calendar_dates
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM calendar
+                    WHERE calendar.service_id = calendar_dates.service_id
+                )
+            """)
+        else:
+            try:
+                self._stage_calendar_dates(calendar_dates_path)
+                self._import_calendar_rows(calendar_path)
+            finally:
+                db_engine.run_sql('DROP TABLE IF EXISTS temp.calendar_dates')
+
+        formatted_service_count = f'{len(self._context.active_service_ids):,}'.replace(',', "'")
+        log_message(f'Imported {formatted_service_count} active services; inactive services were discarded')
+        log_message('DONE import calendar')
         print()
 
+    def _import_calendar_rows(self, calendar_path: Path):
+        print()
         calendar_writer = self._context.db_engine.create_csv_writer('calendar')
         seen_service_ids: Set[str] = set()
         self._context.active_service_ids.clear()
@@ -94,70 +115,81 @@ class CalendarImporter:
         finally:
             calendar_writer.close()
 
-        # Load the retained calendar rows, then remove exceptions for discarded services.
         self._context.db_engine.drop_and_recreate_table('calendar')
         self._context.db_engine.load_csv_into_table('calendar', calendar_writer.csv_path)
         self._context.db_engine.add_table_indexes('calendar')
-        self._context.db_engine.run_sql("""
-            DELETE FROM calendar_dates
-            WHERE NOT EXISTS (
-                SELECT 1 FROM calendar
-                WHERE calendar.service_id = calendar_dates.service_id
-            )
-        """)
-        formatted_service_count = f'{len(self._context.active_service_ids):,}'.replace(',', "'")
-        log_message(f'Imported {formatted_service_count} active services; inactive services were discarded')
-        log_message('DONE import calendar')
-        print()
 
     def _import_calendar_dates(self, calendar_dates_path: Path):
-        start_date = self._context.calendar_data['start_date']
-        end_date = self._context.calendar_data['end_date']
-        calendar_dates_writer = self._context.db_engine.create_csv_writer('calendar_dates')
-        kept_rows = 0
-        row_count = 0
+        db_engine = self._context.db_engine
+        calendar_dates_writer = db_engine.create_csv_writer('calendar_dates')
         try:
-            if calendar_dates_path.is_file():
-                log_message(f'START parse calendar_dates.txt from {calendar_dates_path}')
-                total_rows = compute_file_rows_no(calendar_dates_path) - 1
-                if total_rows < 0:
-                    total_rows = 0
-                self._context.source_table_rows['calendar_dates'] = total_rows
-                formatted_total_rows = f'{total_rows:,}'.replace(',', "'")
-                log_message(f'... found {formatted_total_rows} calendar_dates rows')
-                with calendar_dates_path.open('r', encoding='utf-8-sig', newline='') as csv_file:
-                    csv_reader = csv.DictReader(csv_file)
-                    for exception_row in csv_reader:
-                        if row_count % 2_000_000 == 0:
-                            formatted_row_count = f'{row_count:,}'.replace(',', "'")
-                            formatted_kept_rows = f'{kept_rows:,}'.replace(',', "'")
-                            log_message(
-                                f'... parsed {formatted_row_count} / {formatted_total_rows} rows; '
-                                f'kept {formatted_kept_rows}'
-                            )
-
-                        exception_date = datetime.datetime.strptime(exception_row['date'], '%Y%m%d')
-                        if start_date <= exception_date <= end_date:
-                            exception_type = exception_row['exception_type']
-                            if exception_type != '1' and exception_type != '2':
-                                raise ValueError(f'Invalid calendar_dates exception_type: {exception_type}')
-                            calendar_dates_writer.prepare_row(exception_row)
-                            kept_rows += 1
-                        row_count += 1
-                    # loop
-                # with
-                formatted_row_count = f'{row_count:,}'.replace(',', "'")
-                formatted_kept_rows = f'{kept_rows:,}'.replace(',', "'")
-                log_message(f'Kept {formatted_kept_rows} / {formatted_row_count} rows (kept/parsed)')
+            for exception_row in self._read_calendar_dates(calendar_dates_path):
+                calendar_dates_writer.prepare_row(exception_row)
         finally:
             calendar_dates_writer.close()
 
-        self._context.db_engine.drop_and_recreate_table('calendar_dates')
-        self._context.db_engine.load_csv_into_table('calendar_dates', calendar_dates_writer.csv_path)
-        self._context.db_engine.add_table_indexes('calendar_dates')
-        formatted_kept_rows = f'{kept_rows:,}'.replace(',', "'")
+        db_engine.drop_and_recreate_table('calendar_dates')
+        db_engine.load_csv_into_table('calendar_dates', calendar_dates_writer.csv_path)
+        db_engine.add_table_indexes('calendar_dates')
+        log_message('DONE INSERT calendar_dates.txt')
+
+    def _stage_calendar_dates(self, calendar_dates_path: Path):
+        # The calendar queries can read the temporary table by the same name.
+        with closing(self._context.db_engine.get_cursor()) as db_cursor:
+            with db_cursor.connection:
+                db_cursor.execute("""
+                    CREATE TEMP TABLE calendar_dates (
+                        service_id TEXT NOT NULL,
+                        date TEXT NOT NULL,
+                        exception_type INTEGER NOT NULL,
+                        PRIMARY KEY (service_id, date)
+                    )
+                """)
+                db_cursor.executemany("""
+                    INSERT INTO temp.calendar_dates (service_id, date, exception_type)
+                    VALUES (:service_id, :date, :exception_type)
+                """, self._read_calendar_dates(calendar_dates_path))
+        log_message('DONE staging calendar_dates.txt')
+
+    def _read_calendar_dates(self, calendar_dates_path: Path) -> Iterator[Dict[str, str]]:
+        if not calendar_dates_path.is_file():
+            return
+
+        start_date = self._context.calendar_data['start_date']
+        end_date = self._context.calendar_data['end_date']
+        log_message(f'START parse calendar_dates.txt from {calendar_dates_path}')
+        total_rows = compute_file_rows_no(calendar_dates_path) - 1
+        if total_rows < 0:
+            total_rows = 0
+        self._context.source_table_rows['calendar_dates'] = total_rows
+        formatted_total_rows = f'{total_rows:,}'.replace(',', "'")
+        log_message(f'... found {formatted_total_rows} calendar_dates rows')
+
+        kept_rows = 0
+        row_count = 0
+        with calendar_dates_path.open('r', encoding='utf-8-sig', newline='') as csv_file:
+            csv_reader = csv.DictReader(csv_file)
+            for exception_row in csv_reader:
+                if row_count % 2_000_000 == 0:
+                    formatted_row_count = f'{row_count:,}'.replace(',', "'")
+                    formatted_kept_rows = f'{kept_rows:,}'.replace(',', "'")
+                    log_message(
+                        f'... parsed {formatted_row_count} / {formatted_total_rows} rows; '
+                        f'kept {formatted_kept_rows}'
+                    )
+
+                exception_date = datetime.datetime.strptime(exception_row['date'], '%Y%m%d')
+                if start_date <= exception_date <= end_date:
+                    exception_type = exception_row['exception_type']
+                    if exception_type != '1' and exception_type != '2':
+                        raise ValueError(f'Invalid calendar_dates exception_type: {exception_type}')
+                    kept_rows += 1
+                    yield exception_row
+                row_count += 1
+
         formatted_row_count = f'{row_count:,}'.replace(',', "'")
-        log_message(f'DONE INSERT calendar_dates.txt')
+        formatted_kept_rows = f'{kept_rows:,}'.replace(',', "'")
+        log_message(f'Kept {formatted_kept_rows} / {formatted_row_count} rows (kept/parsed)')
 
     def _read_service_exceptions(self, service_id: str) -> Dict[int, str]:
         sql = """
