@@ -16,6 +16,8 @@ map_sql_queries:
 other_config_paths:
   scripts_config: "[APP_PATH]/gtfs_db_importer/config/scripts-config.yml"
 
+default_db_schema_path: "[APP_PATH]/gtfs_db_importer/config/gtfs_schema.yml"
+
 gtfs_dbs_base_path: "[APP_PATH]/data/gtfs-static-dbs"
 gtfs_ckan_json_path: "[APP_PATH]/data/ckan-utils-tmp/ckan_[PACKAGE_ID].json"
 gtfs_dbs_json_path: "[APP_PATH]/data/gtfs-static-dbs/gtfs-static-dbs.json"
