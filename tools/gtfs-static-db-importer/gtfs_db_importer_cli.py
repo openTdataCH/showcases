@@ -27,6 +27,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--gtfs-folder-path', '--gtfs-folder-path')
     parser.add_argument('--output-db-path', '--output-db-path')
+    parser.add_argument('--db-schema-path', type=Path,
+                        default=Path(app_config['default_db_schema_path']),
+                        help='Path to the database schema YAML (defaults to the schema in config.yml)')
     parser.add_argument('--from', dest='from_date', type=parse_date, metavar='DATE',
                         help='Inclusive start date (YYYYMMDD or YYYY-MM-DD); defaults to feed_start_date')
     parser.add_argument('--to', dest='to_date', type=parse_date, metavar='DATE',
@@ -41,6 +44,9 @@ def main():
     gtfs_folder_path = Path(input_path)
     if not os.path.isdir(gtfs_folder_path):
         raise FileNotFoundError(f'--gtfs-folder-path {gtfs_folder_path} is not a valid folder')
+
+    if not args.db_schema_path.is_file():
+        parser.error(f'--db-schema-path does not point to a file: {args.db_schema_path}')
 
     db_path = None
     if args.output_db_path:
@@ -69,6 +75,7 @@ def main():
 
     gtfs_importer = GTFS_DB_Importer(
         app_config, gtfs_folder_path, db_path, from_date=args.from_date, to_date=args.to_date,
+        db_schema_path=args.db_schema_path,
     )
     gtfs_importer.start()
 

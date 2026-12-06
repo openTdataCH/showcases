@@ -26,18 +26,21 @@ from .shapes_importer import ShapesImporter
 class GTFS_DB_Importer:
     _map_sql_queries: dict[str, str]
     _db_engine: SQLiteDBEngine
+    _db_schema_path: Path
     _gtfs_folder_path: Path
     _db_lock_path: Path
     _bo_realtime_csv_path: Path
 
     def __init__(self, app_config, gtfs_folder_path: Path, db_path: Path,
-                 from_date: Optional[datetime.datetime] = None, to_date: Optional[datetime.datetime] = None):
+                 from_date: Optional[datetime.datetime] = None, to_date: Optional[datetime.datetime] = None,
+                 *, db_schema_path: Optional[Path] = None):
         calendar_data = resolve_import_date_range(gtfs_folder_path, from_date, to_date)
         self._map_sql_queries = app_config['map_sql_queries']
 
-        script_path = Path(os.path.realpath(__file__))
-        db_schema_path = Path(f"{script_path.parent}/config/gtfs_schema.yml")
-        self._db_engine = SQLiteDBEngine.init_read_write(db_path, db_schema_path=db_schema_path)
+        if db_schema_path is None:
+            db_schema_path = Path(app_config['default_db_schema_path'])
+        self._db_schema_path = db_schema_path
+        self._db_engine = SQLiteDBEngine.init_read_write(db_path, db_schema_path=self._db_schema_path)
         
         self._gtfs_folder_path = gtfs_folder_path
         self._db_lock_path = Path(f'{self._db_engine.db_path}.lock')
@@ -125,9 +128,8 @@ class GTFS_DB_Importer:
         log_message("DONE GTFS IMPORT")
 
     def _load_schema_config(self):
-        script_path = Path(os.path.realpath(__file__))
-        db_schema_path = f"{script_path.parent}/config/gtfs_schema.yml"
-        db_schema_config = yaml.safe_load(open(db_schema_path, encoding='utf-8'))
+        with self._db_schema_path.open(encoding='utf-8') as schema_file:
+            db_schema_config = yaml.safe_load(schema_file)
 
         return db_schema_config
 
