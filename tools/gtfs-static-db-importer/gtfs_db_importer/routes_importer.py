@@ -154,6 +154,12 @@ class RoutesImporter:
         '''
         - UPDATE routes SET representative_trip_id
         '''
+        column_metadata = self._context.db_engine.map_columns_metadata
+        if 'representative_trip_id' not in column_metadata['routes']['names']:
+            return
+        if 'stop_times_count' not in column_metadata['trips']['names']:
+            return
+
         log_message(f"START UPDATE routes-trip (representative)")
         
         sql_path = self._context.map_sql_queries['update_routes_representative_trip']
