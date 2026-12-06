@@ -105,14 +105,16 @@ class GTFS_DB_Importer:
         self._trips_importer.check_trips_day_minutes()
 
         # frequencies
-        self._frequencies_importer.import_frequencies()
+        if 'frequencies' in self._db_engine.tables:
+            self._frequencies_importer.import_frequencies()
 
         # update stations, stop.day_bits
         self._stations_importer.populate_stations()
         self._stations_importer.update_stations_day_bits()
 
         # transfers
-        self._transfers_importer.import_transfers()
+        if 'transfers' in self._db_engine.tables:
+            self._transfers_importer.import_transfers()
         
         self._routes_importer.update_routes_representative_trip()
         self._routes_importer.create_fts_routes()
