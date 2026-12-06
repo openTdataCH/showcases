@@ -117,7 +117,8 @@ class GTFS_DB_Importer:
         self._routes_importer.update_routes_representative_trip()
         self._routes_importer.create_fts_routes()
 
-        self._shapes_importer.import_shapes()
+        if 'shapes' in self._db_engine.tables:
+            self._shapes_importer.import_shapes()
         self._import_metadata.write_table_stats()
         
         self._cleanup()

@@ -64,6 +64,9 @@ class ImportMetadata:
         '''
         with closing(self._context.db_engine.get_cursor()) as db_cursor:
             for table_name in table_names:
+                if table_name not in self._context.db_engine.tables:
+                    continue
+
                 source_path = self._context.gtfs_folder_path / f'{table_name}.txt'
                 source_file_present = 0
                 if source_path.is_file():
