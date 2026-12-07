@@ -1,12 +1,13 @@
 import os, sys
 
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import sqlite3
 import csv
 import shutil
 
-from typing import Any, Dict, List, Optional, TypedDict, Union, cast
+from typing import Any, Dict, Iterator, List, Optional, TypedDict, Union, cast
 
 from .csv_updater import CSV_Updater
 from .config_helpers import load_yaml_config
@@ -50,6 +51,7 @@ class SQLiteDBEngine:
         
         self._db_handle = sqlite3.connect(conn_ds, uri=True)
         self._db_handle.row_factory = sqlite3.Row
+        self._defer_commits = False
         self._virtual_table_modules = {}
 
         self.tables = []
@@ -233,16 +235,35 @@ class SQLiteDBEngine:
         sql = f"SELECT COUNT(1) AS cno FROM {table_name} {where_clause}"
         return self._db_handle.cursor().execute(sql).fetchone()[0]
     
+    def close(self) -> None:
+        self._db_handle.close()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self._db_handle.execute('BEGIN')
+        self._defer_commits = True
+        try:
+            with self._db_handle:
+                yield
+        finally:
+            self._defer_commits = False
+
+    def _commit_if_needed(self) -> None:
+        if not self._defer_commits:
+            self._db_handle.commit()
+
     # runs only one query. for more SQL statements use run_sql_script()
     def run_sql(self, sql: str):
         self._db_handle.execute(sql)
-        self._db_handle.commit()
+        self._commit_if_needed()
 
     # runs multiple queries in one script
     def run_sql_script(self, sql: str):
+        if self._defer_commits:
+            raise sqlite3.OperationalError('run_sql_script cannot run inside an engine transaction')
         self._db_handle.executescript(sql)
         self._db_handle.commit()
-    
+
     def drop_table(self, table_name: str):
         sql = f'DROP TABLE IF EXISTS {table_name}'
         self.run_sql(sql)
@@ -294,59 +315,51 @@ class SQLiteDBEngine:
     def create_csv_writer(self, table_name: str) -> CSV_Updater:
         csv_path = self._compute_csv_writer_path(table_name)
 
-        if not os.path.isdir(csv_path.parent):
-            os.makedirs(csv_path.parent)
-
+        csv_path.parent.mkdir(parents=True, exist_ok=True)
         column_names = self.map_columns_metadata[table_name]['names']
         csv_writer = CSV_Updater(csv_path, column_names)
-        
         return csv_writer
 
     def load_csv_into_table(self, table_name: str, csv_path: Path):
-        value_if_blank_columns = self.map_columns_metadata[table_name]['value_if_blank_columns']
+        metadata = self.map_columns_metadata[table_name]
+        value_if_blank_columns = metadata['value_if_blank_columns']
+        column_names = metadata['names']
+        columns = ', '.join(column_names)
+        placeholders = ', '.join('?' for _ in column_names)
+        sql = f'INSERT INTO {table_name} ({columns}) VALUES ({placeholders})'
 
-        csv_file = open(csv_path, encoding='utf-8-sig')
-        csv_reader = csv.DictReader(csv_file)
-        
-        column_names = self.map_columns_metadata[table_name]['names']
-        column_names_s = ', '.join(column_names)
-        values_s = ('?, ' * len(column_names))[0:-2]
-        template_insert_sql = f'INSERT INTO {table_name}({column_names_s}) VALUES({values_s})'
-        
         batch_insert_rows_no = 10_000
         batch_insert_values = []
+        with open(csv_path, encoding='utf-8-sig', newline='') as csv_file, closing(self.get_cursor()) as insert_cursor:
+            csv_reader = csv.DictReader(csv_file)
+            for csv_row in csv_reader:
+                if len(batch_insert_values) >= batch_insert_rows_no:
+                    insert_cursor.executemany(sql, batch_insert_values)
+                    self._commit_if_needed()
+                    batch_insert_values = []
 
-        insert_cursor = self._db_handle.cursor()
-        
-        for csv_row in csv_reader:
-            if len(batch_insert_values) >= batch_insert_rows_no:
-                insert_cursor.executemany(template_insert_sql, batch_insert_values)
-                self._db_handle.commit()
-                batch_insert_values = []
-                
-            row_values = []
-            for key in column_names:
-                field_value = csv_row.get(key, None)
-                is_blank = field_value is None
-                if field_value is not None:
-                    is_blank = field_value.strip() == ''
-                if is_blank:
+                row_values = []
+                for key in column_names:
+                    field_value = csv_row.get(key, None)
                     if key in value_if_blank_columns:
-                        field_value = value_if_blank_columns[key]
-                row_values.append(field_value)
-            batch_insert_values.append(row_values)
-        # loop read csv rows
-        csv_file.close()
-        
-        insert_cursor.executemany(template_insert_sql, batch_insert_values)
-        self._db_handle.commit()
+                        is_blank = field_value is None
+                        if field_value is not None:
+                            is_blank = field_value.strip() == ''
+                        if is_blank:
+                            field_value = value_if_blank_columns[key]
+                    row_values.append(field_value)
+                batch_insert_values.append(row_values)
+
+            insert_cursor.executemany(sql, batch_insert_values)
+            self._commit_if_needed()
 
     def optimize_insert_updates(self):
         self.run_sql('PRAGMA synchronous = OFF')
         self.run_sql('PRAGMA journal_mode = OFF')
 
     def update_table_from_csv(self, csv_path: Path, sql_template: str):
-        self.optimize_insert_updates()
+        if not self._defer_commits:
+            self.optimize_insert_updates()
 
         batch_update_rows_no = 10_000
         batch_update_values = []
@@ -360,7 +373,7 @@ class SQLiteDBEngine:
         for csv_row in csv_reader:
             if len(batch_update_values) >= batch_update_rows_no:
                 update_cursor.executemany(sql_template, batch_update_values)
-                self._db_handle.commit()
+                self._commit_if_needed()
                 batch_update_values = []
             
             batch_update_values.append(csv_row)
@@ -368,7 +381,7 @@ class SQLiteDBEngine:
             csv_row_id += 1
         # loop csv rows
         update_cursor.executemany(sql_template, batch_update_values)
-        self._db_handle.commit()
+        self._commit_if_needed()
 
         update_cursor.close()
 
