@@ -30,6 +30,7 @@ class SQLiteDBEngine:
 
     tables: List[str]
     map_columns_metadata: Dict[str, ColumnMetadataType]
+    _virtual_table_modules: Dict[str, str]
 
     def __init__(self, db_path: Union[Path, None] = None, is_read_only = True, db_schema_path: Union[Path, None] = None):
         if db_path is None:
@@ -49,6 +50,7 @@ class SQLiteDBEngine:
         
         self._db_handle = sqlite3.connect(conn_ds, uri=True)
         self._db_handle.row_factory = sqlite3.Row
+        self._virtual_table_modules = {}
 
         self.tables = []
         self.map_columns_metadata = {}
@@ -169,6 +171,20 @@ class SQLiteDBEngine:
                 'value_if_blank_columns': value_if_blank_columns,
             }
         # loop tables config
+
+        self._virtual_table_modules = {}
+        for table_name, table_config in db_schema_json.get('virtual_tables', {}).items():
+            if table_name in self.map_columns_metadata:
+                raise ValueError(f'Duplicate table in schema: {table_name}')
+
+            self._virtual_table_modules[table_name] = table_config['module']
+            self.tables.append(table_name)
+            self.map_columns_metadata[table_name] = {
+                'names': table_config['columns'],
+                'defs': [],
+                'indexes': [],
+                'value_if_blank_columns': {},
+            }
     
     def _query(self, sql: str, map_by_field: Optional[str] = None) -> Union[dict[str, Any], list[Any]]:
         row_items = []
@@ -232,14 +248,19 @@ class SQLiteDBEngine:
         self.run_sql(sql)
 
     def drop_and_recreate_table(self, table_name: str):
+        metadata = self.map_columns_metadata[table_name]
+        module = self._virtual_table_modules.get(table_name)
+        if module is None:
+            column_defs = metadata['defs']
+            if len(column_defs) == 0:
+                raise ValueError(f'No defs for table {table_name} -- check schema')
+            columns = ', '.join(column_defs)
+            sql = f'CREATE TABLE IF NOT EXISTS {table_name} ({columns})'
+        else:
+            columns = ', '.join(metadata['names'])
+            sql = f'CREATE VIRTUAL TABLE IF NOT EXISTS {table_name} USING {module}({columns})'
+
         self.drop_table(table_name)
-
-        column_defs = self.map_columns_metadata[table_name]['defs']
-        if len(column_defs) == 0:
-            raise ValueError(f'No defs for table {table_name} -- check schema')
-
-        column_defs_s = ", ".join(column_defs)
-        sql = f"CREATE TABLE IF NOT EXISTS {table_name} ({column_defs_s});"
         self.run_sql(sql)
 
     def get_cursor(self) -> sqlite3.Cursor: 
@@ -269,7 +290,7 @@ class SQLiteDBEngine:
     def _compute_csv_writer_path(self, table_name: str) -> Path:
         csv_path = self._db_tmp_path.joinpath(f'{table_name}.txt')
         return csv_path
-    
+
     def create_csv_writer(self, table_name: str) -> CSV_Updater:
         csv_path = self._compute_csv_writer_path(table_name)
 
