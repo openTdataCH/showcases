@@ -388,7 +388,10 @@ class SQLiteDBEngine:
         csv_file.close()
 
     def cleanup(self):
-        shutil.rmtree(self._db_tmp_path)
+        try:
+            shutil.rmtree(self._db_tmp_path)
+        except FileNotFoundError:
+            pass
         self.vacuum()
 
     def get_db_tmp_path(self):
