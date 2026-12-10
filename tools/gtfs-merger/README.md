@@ -25,7 +25,7 @@ The attached feed contributes service only within its own `feed_start_date` and 
 
 | Table | Merge rules |
 | --- | --- |
-| `feed_info` | Use GTFS1's start date and GTFS2's end date. GTFS1's start and end dates must each precede the corresponding GTFS2 date. Gaps are allowed. Combine versions as `db1:<version1>+gtfs2:<version2>` and take the other fields from GTFS1. |
+| `feed_info` | Use GTFS1's start date and GTFS2's end date. GTFS1's start and end dates must each precede the corresponding GTFS2 date. Gaps are allowed. Copy `feed_version` from the main feed and take the other fields from GTFS1. |
 | `agency` | Keep the first row for each `agency_id`, giving the main feed priority. |
 | `calendar` | Prefix the attached feed's `service_id` and clip its date ranges to the attachment window. |
 | `calendar_dates` | Prefix the attached feed's `service_id` and keep its exceptions within the attachment window. |
