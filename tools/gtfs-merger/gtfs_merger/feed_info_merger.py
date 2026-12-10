@@ -26,18 +26,21 @@ class FeedInfoMerger:
         if first_end >= second_end:
             raise ValueError('GTFS1 feed_end_date must be earlier than GTFS2 feed_end_date')
 
-        merged_feed = dict(first_feed)
-        merged_feed['feed_start_date'] = first_feed['feed_start_date']
-        merged_feed['feed_end_date'] = second_feed['feed_end_date']
-        merged_feed['feed_version'] = f"db1:{first_feed['feed_version']}+gtfs2:{second_feed['feed_version']}"
-        log_message(f"Merged feed dates: {merged_feed['feed_start_date']} - {merged_feed['feed_end_date']}")
-        log_message(f"Merged feed version: {merged_feed['feed_version']}")
         if attached_gtfs_path == first_gtfs_path:
             attached_start = first_start
             attached_end = first_end
+            main_feed = second_feed
         else:
             attached_start = second_start
             attached_end = second_end
+            main_feed = first_feed
+
+        merged_feed = dict(first_feed)
+        merged_feed['feed_start_date'] = first_feed['feed_start_date']
+        merged_feed['feed_end_date'] = second_feed['feed_end_date']
+        merged_feed['feed_version'] = main_feed.get('feed_version', '')
+        log_message(f"Merged feed dates: {merged_feed['feed_start_date']} - {merged_feed['feed_end_date']}")
+        log_message(f"Merged feed version: {merged_feed['feed_version']}")
         return merged_feed, attached_start, attached_end
 
     def write(self, output_gtfs_path: Path, merged_feed: Dict[str, str], table_config: Dict[str, List[str]]):
