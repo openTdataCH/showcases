@@ -1,6 +1,6 @@
 import csv
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Set
 
 from .helpers.csv_updater import CSV_Updater
 from .helpers.log_helpers import log_message
@@ -8,7 +8,7 @@ from .helpers.log_helpers import log_message
 
 class FrequenciesMerger:
     def merge(self, main_gtfs_path: Path, attached_gtfs_path: Path, output_gtfs_path: Path,
-              table_config: Dict[str, List[str]], id_prefix: str):
+              table_config: Dict[str, List[str]], id_prefix: str, discarded_trip_ids: Set[str]):
         log_message('START merge frequencies')
         inputs = [
             (main_gtfs_path / 'frequencies.txt', ''),
@@ -27,13 +27,17 @@ class FrequenciesMerger:
                         if row_count % 1_000_000 == 0:
                             formatted_row_count = f'{row_count:,}'.replace(',', "'")
                             log_message(f'... parsed {formatted_row_count} frequencies rows from {input_path}')
+                        row_count += 1
+
+                        if trip_id_prefix:
+                            if frequency_row['trip_id'] in discarded_trip_ids:
+                                continue
 
                         frequency_row['trip_id'] = f"{trip_id_prefix}{frequency_row['trip_id']}"
                         csv_writer.prepare_row(frequency_row)
-                        row_count += 1
+                        total_rows += 1
                     # loop
                 # with
-                total_rows += row_count
                 formatted_row_count = f'{row_count:,}'.replace(',', "'")
                 log_message(f'Parsed {formatted_row_count} frequencies rows from {input_path}')
             # loop
