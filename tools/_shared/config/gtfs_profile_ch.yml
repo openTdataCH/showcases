@@ -92,6 +92,7 @@ tables:
       - parent_station TEXT
       - platform_code TEXT
       - original_stop_id TEXT
+      - didok TEXT
     indexes:
       - location_type
       - parent_station

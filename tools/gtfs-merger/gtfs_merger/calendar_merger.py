@@ -2,13 +2,14 @@ import csv
 from pathlib import Path
 from typing import Dict, List
 
+from .attached_calendar import AttachedCalendar
 from .helpers.csv_updater import CSV_Updater
 from .helpers.log_helpers import log_message
 
 
 class CalendarMerger:
     def merge(self, main_gtfs_path: Path, attached_gtfs_path: Path, output_gtfs_path: Path,
-              table_config: Dict[str, List[str]], id_prefix: str):
+              table_config: Dict[str, List[str]], id_prefix: str, attached_calendar: AttachedCalendar):
         log_message('START merge calendar')
         inputs = [
             (main_gtfs_path / 'calendar.txt', ''),
@@ -27,13 +28,17 @@ class CalendarMerger:
                         if row_count % 50_000 == 0:
                             formatted_row_count = f'{row_count:,}'.replace(',', "'")
                             log_message(f'... parsed {formatted_row_count} calendar rows from {input_path}')
+                        row_count += 1
+
+                        if service_id_prefix:
+                            if not attached_calendar.clip_calendar_row(calendar_row):
+                                continue
 
                         calendar_row['service_id'] = f"{service_id_prefix}{calendar_row['service_id']}"
                         csv_writer.prepare_row(calendar_row)
-                        row_count += 1
+                        total_rows += 1
                     # loop
                 # with
-                total_rows += row_count
                 formatted_row_count = f'{row_count:,}'.replace(',', "'")
                 log_message(f'Parsed {formatted_row_count} calendar rows from {input_path}')
             # loop
