@@ -7,10 +7,10 @@ from .helpers.log_helpers import log_message
 
 
 class StopsMerger:
-    def merge(self, first_gtfs_path: Path, second_gtfs_path: Path, output_gtfs_path: Path,
+    def merge(self, main_gtfs_path: Path, attached_gtfs_path: Path, output_gtfs_path: Path,
               table_config: Dict[str, List[str]]):
         log_message('START merge stops')
-        input_paths = [second_gtfs_path / 'stops.txt', first_gtfs_path / 'stops.txt']
+        input_paths = [main_gtfs_path / 'stops.txt', attached_gtfs_path / 'stops.txt']
         seen_stop_ids: Set[str] = set()
         output_path = output_gtfs_path / 'stops.txt'
         csv_writer = CSV_Updater.init_with_table_config(output_path, table_config)
