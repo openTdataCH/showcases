@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import List, Set
 
 from .agency_merger import AgencyMerger
+from .attached_calendar import AttachedCalendar
 from .calendar_merger import CalendarMerger
 from .calendar_dates_merger import CalendarDatesMerger
 from .feed_info_merger import FeedInfoMerger
@@ -44,7 +45,11 @@ class GTFS_Merger:
         schema = load_yaml_config(Path(config['gtfs_schema_path']))
 
         feed_info_merger = FeedInfoMerger()
-        merged_feed = feed_info_merger.prepare(self._first_gtfs_path, self._second_gtfs_path)
+        merged_feed, attached_start, attached_end = feed_info_merger.prepare(
+            self._first_gtfs_path, self._second_gtfs_path, self._attached_gtfs_path,
+        )
+        log_message(f'Attached service date range: {attached_start} to {attached_end}')
+        attached_calendar = AttachedCalendar(attached_start, attached_end)
         self._check_id_collisions('service_id', ['calendar.txt', 'calendar_dates.txt'])
         self._check_id_collisions('trip_id', ['trips.txt'])
         self._output_gtfs_path.mkdir(parents=True, exist_ok=True)
@@ -61,22 +66,16 @@ class GTFS_Merger:
         calendar_merger = CalendarMerger()
         calendar_merger.merge(
             self._main_gtfs_path, self._attached_gtfs_path, self._output_gtfs_path,
-            schema['tables']['calendar'], self._id_prefix,
+            schema['tables']['calendar'], self._id_prefix, attached_calendar,
         )
         print()
 
         calendar_dates_merger = CalendarDatesMerger()
         calendar_dates_merger.merge(
             self._main_gtfs_path, self._attached_gtfs_path, self._output_gtfs_path,
-            schema['tables']['calendar_dates'], self._id_prefix,
+            schema['tables']['calendar_dates'], self._id_prefix, attached_calendar,
         )
-        print()
-
-        frequencies_merger = FrequenciesMerger()
-        frequencies_merger.merge(
-            self._main_gtfs_path, self._attached_gtfs_path, self._output_gtfs_path,
-            schema['tables']['frequencies'], self._id_prefix,
-        )
+        attached_service_ids = attached_calendar.active_service_ids()
         print()
 
         routes_merger = RoutesMerger()
@@ -87,9 +86,17 @@ class GTFS_Merger:
         print()
 
         trips_merger = TripsMerger()
-        trips_merger.merge(
+        discarded_trip_ids = trips_merger.merge(
             self._main_gtfs_path, self._attached_gtfs_path, self._output_gtfs_path,
             schema['tables']['trips'], self._id_prefix, attached_route_id_map,
+            attached_service_ids,
+        )
+        print()
+
+        frequencies_merger = FrequenciesMerger()
+        frequencies_merger.merge(
+            self._main_gtfs_path, self._attached_gtfs_path, self._output_gtfs_path,
+            schema['tables']['frequencies'], self._id_prefix, discarded_trip_ids,
         )
         print()
 
@@ -104,13 +111,14 @@ class GTFS_Merger:
         transfers_merger.merge(
             self._main_gtfs_path, self._attached_gtfs_path, self._output_gtfs_path,
             schema['tables']['transfers'], self._id_prefix, attached_route_id_map,
+            attached_service_ids, discarded_trip_ids,
         )
         print()
 
         stop_times_merger = StopTimesMerger()
         stop_times_merger.merge(
             self._main_gtfs_path, self._attached_gtfs_path, self._output_gtfs_path,
-            schema['tables']['stop_times'], self._id_prefix,
+            schema['tables']['stop_times'], self._id_prefix, discarded_trip_ids,
         )
         print()
 
