@@ -7,10 +7,10 @@ from .helpers.log_helpers import log_message
 
 
 class AgencyMerger:
-    def merge(self, first_gtfs_path: Path, second_gtfs_path: Path, output_gtfs_path: Path,
+    def merge(self, main_gtfs_path: Path, attached_gtfs_path: Path, output_gtfs_path: Path,
               table_config: Dict[str, List[str]]):
         log_message('START merge agencies')
-        input_paths = [second_gtfs_path / 'agency.txt', first_gtfs_path / 'agency.txt']
+        input_paths = [main_gtfs_path / 'agency.txt', attached_gtfs_path / 'agency.txt']
         seen_agency_ids: Set[str] = set()
         output_path = output_gtfs_path / 'agency.txt'
         csv_writer = CSV_Updater.init_with_table_config(output_path, table_config)

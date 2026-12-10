@@ -7,18 +7,18 @@ from .helpers.log_helpers import log_message
 
 
 class TripsMerger:
-    def merge(self, first_gtfs_path: Path, second_gtfs_path: Path, output_gtfs_path: Path,
-              table_config: Dict[str, List[str]], first_route_id_map: Dict[str, str]):
+    def merge(self, main_gtfs_path: Path, attached_gtfs_path: Path, output_gtfs_path: Path,
+              table_config: Dict[str, List[str]], id_prefix: str, attached_route_id_map: Dict[str, str]):
         log_message('START merge trips')
         inputs = [
-            (second_gtfs_path / 'trips.txt', False),
-            (first_gtfs_path / 'trips.txt', True),
+            (main_gtfs_path / 'trips.txt', False),
+            (attached_gtfs_path / 'trips.txt', True),
         ]
         output_path = output_gtfs_path / 'trips.txt'
         csv_writer = CSV_Updater.init_with_table_config(output_path, table_config)
         total_rows = 0
         try:
-            for input_path, is_first_dataset in inputs:
+            for input_path, is_attached_feed in inputs:
                 log_message(f'Reading {input_path}')
                 row_count = 0
                 with input_path.open('r', encoding='utf-8-sig', newline='') as csv_file:
@@ -28,10 +28,10 @@ class TripsMerger:
                             formatted_row_count = f'{row_count:,}'.replace(',', "'")
                             log_message(f'... parsed {formatted_row_count} trips from {input_path}')
 
-                        if is_first_dataset:
-                            trip_row['route_id'] = first_route_id_map[trip_row['route_id']]
-                            trip_row['service_id'] = f"d1.{trip_row['service_id']}"
-                            trip_row['trip_id'] = f"d1.{trip_row['trip_id']}"
+                        if is_attached_feed:
+                            trip_row['route_id'] = attached_route_id_map[trip_row['route_id']]
+                            trip_row['service_id'] = f"{id_prefix}{trip_row['service_id']}"
+                            trip_row['trip_id'] = f"{id_prefix}{trip_row['trip_id']}"
                         csv_writer.prepare_row(trip_row)
                         row_count += 1
                     # loop
