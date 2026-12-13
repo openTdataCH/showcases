@@ -1,9 +1,10 @@
 import os, sys
 
+import csv
 import shlex
 import subprocess
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from inc.shared.inc.helpers.config_helpers import load_convenience_config
@@ -45,16 +46,23 @@ def _db_import(app_config, script_path: Path, gtfs_data_path):
     gtfs_db_path = f'{gtfs_dbs_path}/{gtfs_db_filename}'
 
     from_day = gtfs_day - timedelta(days=7)
-    from_date_s = from_day.strftime('%Y-%m-%d')
+    db_exists = os.path.isfile(gtfs_db_path)
 
     print(f'')
     print(f'STEP 3 - IMPORT GTFS into DB')
     print(f'GTFS DATA PATH  : {gtfs_data_path}')
     print(f'GTFS DB PATH    : {gtfs_db_path}')
     print(f'GTFS DAY        : {gtfs_day_s}')
+
+    if not db_exists:
+        feed_start = _read_feed_start(gtfs_data_path)
+        if from_day < feed_start:
+            print(f'Computed --from {from_day:%Y-%m-%d} is before the feed start. Using {feed_start:%Y-%m-%d}.')
+            from_day = feed_start
+    from_date_s = from_day.strftime('%Y-%m-%d')
     print(f'GTFS DAY FROM   : {from_date_s}')
 
-    if os.path.isfile(gtfs_db_path):
+    if db_exists:
         print(f'DB already present at path')
         print(f'=> {gtfs_db_path}')
     else:
@@ -73,6 +81,22 @@ def _db_import(app_config, script_path: Path, gtfs_data_path):
     # else
 
     return gtfs_db_path
+
+def _read_feed_start(gtfs_data_path: Path) -> date:
+    feed_info_path = gtfs_data_path / 'feed_info.txt'
+    with feed_info_path.open('r', encoding='utf-8-sig', newline='') as csv_file:
+        feed_rows = list(csv.DictReader(csv_file))
+    if len(feed_rows) != 1:
+        raise ValueError(f'Expected exactly one feed_info row in {feed_info_path}, found {len(feed_rows)}')
+
+    start_value = feed_rows[0].get('feed_start_date')
+    if start_value is not None:
+        start_value = start_value.strip()
+    if not start_value:
+        raise ValueError(f'Expected a feed_start_date in {feed_info_path}')
+
+    feed_start = datetime.strptime(start_value, '%Y%m%d').date()
+    return feed_start
 
 def _db_create_lookups(script_path: Path, gtfs_db_path: str):
     print()
