@@ -22,30 +22,6 @@ map_days_ignore_dropline_error:
 # TODO - needs to be generated
 # keep prev years for older reports
 map_holidays:
-  # 2024
-  "2024-01-01": New Years
-  "2024-01-02": Berchtold's Day
-  "2024-03-29": Good Friday
-  "2024-04-01": Easter Monday
-  "2024-05-01": 1st of May
-  "2024-05-09": Ascension Day
-  "2024-05-20": Whit Monday
-  "2024-08-01": National Day
-  "2024-12-25": Christmas Day
-  "2024-12-26": Saint Stephen's Day
-  
-  # 2025
-  "2025-01-01": New Years
-  "2025-01-02": Berchtold's Day
-  "2025-04-18": Good Friday
-  "2025-04-21": Easter Monday
-  "2025-05-01": 1st of May
-  "2025-05-29": Ascension Day
-  "2025-06-09": Whit Monday
-  "2025-08-01": National Day
-  "2025-12-25": Christmas Day
-  "2025-12-26": Saint Stephen's Day
-  
   # 2026
   "2026-01-01": New Years
   "2026-01-02": Berchtold's Day
