@@ -373,26 +373,27 @@ def _analyse_last_report(
         return
     
     report_data = map_reports.get(report_now_f)
-    error_message_lines: list[str] = []
+    error_sections: list[list[str]] = []
     if report_data is None:
-        error_message_lines.append(f'ERROR - cant find {report_now_f} report, is GTFS-RT endpoint working?')
+        error_sections.append([f'ERROR - cant find {report_now_f} report, is GTFS-RT endpoint working?'])
     else:
         report = report_data.metadata
         if report_compare.compare_type == 'w_p':
             active_count = _format_message_count(report.total_active_rows_no)
             drop_line = _format_message_count(round(report_compare.drop_line))
-            error_message_lines = [
+            drop_lines = [
                 f'Found {active_count} active GTFS-RT messages.',
                 f'The drop line is {drop_line} messages.',
                 '',
                 f'Previous working-day counts at {report_hr:02d}:00',
             ]
             for previous_day, previous_count in report_compare.map_days.items():
-                error_message_lines.append(f'{previous_day} — {_format_message_count(previous_count)}')
+                drop_lines.append(f'{previous_day} — {_format_message_count(previous_count)}')
+            error_sections.append(drop_lines)
 
         if report.tripNOK_NOJP_no > 0:
             unmatched_count = _format_message_count(report.tripNOK_NOJP_no)
-            error_message_lines = [
+            unmatched_lines = [
                 f'Found {unmatched_count} GTFS-RT messages with no matching trip among GO-Realtime agencies.',
             ]
             gtfs_db_path = gtfs_dbs_path / report.gtfs_db_filename
@@ -407,25 +408,33 @@ def _analyse_last_report(
                         message_count = _format_message_count(active_count)
                         missing_agency_lines.append(f"{agency_id} — {agency['agency_name']} — {message_count}")
             else:
-                error_message_lines.append(f'Could not check agency membership because {report.gtfs_db_filename} is unavailable.')
+                unmatched_lines.append(f'Could not check agency membership because {report.gtfs_db_filename} is unavailable.')
 
             if missing_agency_lines:
                 missing_count_text = _format_message_count(missing_count)
-                error_message_lines = [
+                unmatched_lines = [
                     f'Found {missing_count_text} active GTFS-RT messages from agencies missing from GO-Realtime.',
                     '',
                     'Agency ID — Name — Messages',
                 ]
-                error_message_lines.extend(missing_agency_lines)
+                unmatched_lines.extend(missing_agency_lines)
+            error_sections.append(unmatched_lines)
 
         if abs(report.gtfs_rt_age) > 60:
-            error_message_lines = [
+            error_sections.append([
                 f'ERROR - GTFS-RT age is greater than 60 seconds: {report.gtfs_rt_age}',
-            ]
+            ])
 
-        if not error_message_lines:
-            previous_reports = [map_reports[f'{previous_day}-{report_hr:02d}'] for previous_day in report_compare.map_days]
-            error_message_lines = _agency_coverage_error_lines(report_data, previous_reports)
+        previous_reports = [map_reports[f'{previous_day}-{report_hr:02d}'] for previous_day in report_compare.map_days]
+        agency_coverage_lines = _agency_coverage_error_lines(report_data, previous_reports)
+        if agency_coverage_lines:
+            error_sections.append(agency_coverage_lines)
+
+    error_message_lines: list[str] = []
+    for section in error_sections:
+        if error_message_lines:
+            error_message_lines.append('')
+        error_message_lines.extend(section)
 
     if error_message_lines:
         raise SystemExit(_format_error_email(error_message_lines))
