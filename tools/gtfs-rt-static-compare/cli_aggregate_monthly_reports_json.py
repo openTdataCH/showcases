@@ -432,13 +432,14 @@ def _format_agency_table(table: _AgencyTable) -> str:
         agency_query = urlencode({'agency': agency_id})
         agency_link = f'<a href="https://gtfs-rt.ch/?{agency_query}">Open in dashboard</a>'
         cells_html = f'<td>{escape(agency_id)} ({agency_link})</td>'
+        cells_html += f'<td>{escape(row[1])}</td>'
         if table.map_links is not None:
             map_url = table.map_links.get(agency_id)
             if map_url is None:
                 cells_html += '<td>—</td>'
             else:
                 cells_html += f'<td><a href="{escape(map_url)}">Open map</a></td>'
-        cells_html += ''.join(f'<td>{escape(value)}</td>' for value in row[1:])
+        cells_html += ''.join(f'<td>{escape(value)}</td>' for value in row[2:])
         rows_html.append(f'<tr>{cells_html}</tr>')
     body_html = '\n'.join(rows_html)
     table_html = (
@@ -589,7 +590,7 @@ def _agency_coverage_error(
         subject_suffix='Agency coverage drop',
         lines=['Realtime coverage fell below half the previous working-day average for these agencies.'],
         table=_AgencyTable(
-            headers=['Agency ID', 'Map', 'Name', 'Active RT / Scheduled', 'Coverage', 'Previous average'],
+            headers=['Agency ID', 'Name', 'Map', 'Active RT / Scheduled', 'Coverage', 'Previous average'],
             rows=agency_rows,
             map_links=map_links,
         ),
