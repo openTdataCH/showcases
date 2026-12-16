@@ -2,11 +2,14 @@ import os, sys
 
 import re
 import argparse
+import sqlite3
+from contextlib import closing
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, date, timedelta
 from email.message import EmailMessage
 from html import escape
+from math import log, pi, radians, tan
 
 from pathlib import Path
 
@@ -411,6 +414,7 @@ def _format_message_count(count: int) -> str:
 class _AgencyTable:
     headers: list[str]
     rows: list[list[str]]
+    map_links: Optional[dict[str, str]] = None
 
 
 @dataclass
@@ -427,8 +431,15 @@ def _format_agency_table(table: _AgencyTable) -> str:
         agency_id = row[0]
         agency_query = urlencode({'agency': agency_id})
         agency_link = f'<a href="https://gtfs-rt.ch/?{agency_query}">Open in dashboard</a>'
-        cells_html = ''.join(f'<td>{escape(value)}</td>' for value in row[1:])
-        rows_html.append(f'<tr><td>{escape(agency_id)} ({agency_link})</td>{cells_html}</tr>')
+        cells_html = f'<td>{escape(agency_id)} ({agency_link})</td>'
+        if table.map_links is not None:
+            map_url = table.map_links.get(agency_id)
+            if map_url is None:
+                cells_html += '<td>—</td>'
+            else:
+                cells_html += f'<td><a href="{escape(map_url)}">Open map</a></td>'
+        cells_html += ''.join(f'<td>{escape(value)}</td>' for value in row[1:])
+        rows_html.append(f'<tr>{cells_html}</tr>')
     body_html = '\n'.join(rows_html)
     table_html = (
         '<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse;">\n'
@@ -480,8 +491,65 @@ def _load_agencies_without_gtfs_rt(gtfs_db_path: Path) -> list[_AgencyRow]:
     return agencies
 
 
+class _AgencyBoundsRow(TypedDict):
+    agency_id: str
+    west: float
+    south: float
+    east: float
+    north: float
+
+
+def _trafimage_url(lon: float, lat: float) -> str:
+    # Trafimage uses Web Mercator for the map center and EPSG:2056 for the coordinate display.
+    earth_radius = 6378137
+    x = earth_radius * radians(lon)
+    y = earth_radius * log(tan(pi / 4 + radians(lat) / 2))
+    center_query = urlencode({'x': round(x), 'y': round(y), 'z': 12})
+    map_url = (
+        'https://maps2.trafimage.ch/ch.sbb.netzkarte?'
+        'baselayers=ch.sbb.netzkarte,ch.sbb.netzkarte.dark,ch.sbb.netzkarte.luftbild.group,'
+        'ch.sbb.netzkarte.landeskarte,ch.sbb.netzkarte.landeskarte.grau'
+        '&display_srs=EPSG:2056&lang=de&layers=ch.sbb.puenktlichkeit-all,ch.sbb.netzkarte.buslinien'
+        f'&{center_query}'
+    )
+    return map_url
+
+
+def _load_agency_map_links(gtfs_db_path: Path, agency_ids: list[str]) -> dict[str, str]:
+    map_links: dict[str, str] = {}
+    if not gtfs_db_path.is_file():
+        return map_links
+
+    placeholders = ', '.join(['?'] * len(agency_ids))
+    sql = f'''
+        SELECT r.agency_id,
+               MIN(s.stop_lon) AS west, MIN(s.stop_lat) AS south,
+               MAX(s.stop_lon) AS east, MAX(s.stop_lat) AS north
+        FROM routes AS r
+        JOIN trips AS t ON t.route_id = r.route_id
+        JOIN stop_times AS st ON st.trip_id = t.trip_id
+        JOIN stops AS s ON s.stop_id = st.stop_id
+        WHERE r.agency_id IN ({placeholders})
+        GROUP BY r.agency_id
+    '''
+    db_uri = f'{gtfs_db_path.resolve().as_uri()}?mode=ro'
+    try:
+        with closing(sqlite3.connect(db_uri, uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            for db_row in db.execute(sql, agency_ids):
+                bounds = cast(_AgencyBoundsRow, dict(db_row))
+                center_lon = (bounds['west'] + bounds['east']) / 2
+                center_lat = (bounds['south'] + bounds['north']) / 2
+                map_links[bounds['agency_id']] = _trafimage_url(center_lon, center_lat)
+    except sqlite3.Error as error:
+        log_message(f'Could not load agency map bounds from {gtfs_db_path.name}: {error}')
+
+    return map_links
+
+
 def _agency_coverage_error(
     agency_coverage: dict[str, _AgencyCoverage],
+    gtfs_db_path: Path,
 ) -> Optional[_AlertSection]:
     agency_rows: list[list[str]] = []
     for agency_id, comparison in sorted(agency_coverage.items()):
@@ -506,10 +574,16 @@ def _agency_coverage_error(
     if not agency_rows:
         return None
 
+    agency_ids = [row[0] for row in agency_rows]
+    map_links = _load_agency_map_links(gtfs_db_path, agency_ids)
     section = _AlertSection(
         subject_suffix='Agency coverage drop',
         lines=['Realtime coverage fell below half the previous working-day average for these agencies.'],
-        table=_AgencyTable(['Agency ID', 'Active RT / Scheduled', 'Coverage', 'Previous average'], agency_rows),
+        table=_AgencyTable(
+            headers=['Agency ID', 'Map', 'Active RT / Scheduled', 'Coverage', 'Previous average'],
+            rows=agency_rows,
+            map_links=map_links,
+        ),
     )
     return section
 
@@ -547,6 +621,7 @@ def _analyse_last_report(
         ))
     else:
         report = report_data.metadata
+        gtfs_db_path = gtfs_dbs_path / report.gtfs_db_filename
         if report_compare.compare_type == 'w_p':
             active_count = _format_message_count(report.total_active_rows_no)
             drop_line = _format_message_count(round(report_compare.drop_line))
@@ -565,7 +640,6 @@ def _analyse_last_report(
             unmatched_lines = [
                 f'Found {unmatched_count} GTFS-RT messages with no matching trip among GO-Realtime agencies.',
             ]
-            gtfs_db_path = gtfs_dbs_path / report.gtfs_db_filename
             missing_agency_rows: list[list[str]] = []
             missing_count = 0
             if gtfs_db_path.is_file():
@@ -596,7 +670,7 @@ def _analyse_last_report(
             ))
 
         agency_coverage = map_agency_coverage.get(report_now_f, {})
-        agency_coverage_error = _agency_coverage_error(agency_coverage)
+        agency_coverage_error = _agency_coverage_error(agency_coverage, gtfs_db_path)
         if agency_coverage_error is not None:
             error_sections.append(agency_coverage_error)
 
