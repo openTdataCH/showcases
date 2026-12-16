@@ -2,6 +2,7 @@ import os, sys
 
 import re
 import argparse
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, date, timedelta
 from email.message import EmailMessage
@@ -26,6 +27,34 @@ is_verbose_mode = False
 DROP_FRACTION = 0.05
 MIN_AGENCY_SCHEDULED_TRIPS = 30
 AGENCY_COVERAGE_THRESHOLD = 0.5
+AGENCY_BASELINE_DAYS = 10
+ALERT_START_HOUR = 6
+ALERT_END_HOUR = 18
+
+
+class _AgencyCoverageSample(TypedDict):
+    day: str
+    active_count: int
+    scheduled_count: int
+
+
+class _AgencyCoverage(TypedDict):
+    active_count: int
+    scheduled_count: int
+    previous_average: Optional[float]
+    sample_count: int
+    coverage_drop: bool
+
+
+_AgencyBaselines = dict[str, dict[str, list[_AgencyCoverageSample]]]
+
+
+def _monthly_report_path(app_config: Any, report_ym: str) -> Path:
+    report_year, _, report_month = report_ym.partition('-')
+    path = app_config['resource_paths']['gtfs_rt_static_mo_json']
+    path = path.replace('[YEAR]', report_year).replace('[MONTH]', report_month)
+    monthly_report_path = Path(path)
+    return monthly_report_path
 
 def _compute_compare(app_config: Any, report_key: str, map_hr_report: dict[str, GTFS_RT_Static_Report_Metadata], map_compare: dict[str, GTFS_RT_Static_Report_Compare_Info]):
     compare_info = GTFS_RT_Static_Report_Compare_Info(
@@ -206,13 +235,109 @@ def _fetch_map_reports(app_config: Any, report_filter_ym: str) -> dict[str, GTFS
     
     return map_reports
 
-def _compute_and_save_monthly_report(app_config: Any, report_filter_ym: str, map_reports: dict[str, GTFS_RT_Static_Report], map_compare: dict[str, GTFS_RT_Static_Report_Compare_Info]): 
+def _compute_agency_coverage(
+    app_config: Any,
+    report_filter_ym: str,
+    map_reports: dict[str, GTFS_RT_Static_Report],
+    map_compare: dict[str, GTFS_RT_Static_Report_Compare_Info],
+) -> tuple[dict[str, dict[str, _AgencyCoverage]], dict[str, _AgencyBaselines]]:
+    baselines: _AgencyBaselines = {}
+    baseline_report_key = ''
+    if report_filter_ym != 'ALL':
+        first_day = date.fromisoformat(f'{report_filter_ym}-01')
+        previous_month = (first_day - timedelta(days=1)).strftime('%Y-%m')
+        previous_report_path = _monthly_report_path(app_config, previous_month)
+        if previous_report_path.is_file():
+            previous_monthly_report = load_json_from_file(previous_report_path)
+            baselines = previous_monthly_report.get('agency_coverage_baselines', {})
+            if baselines:
+                previous_report_days = previous_monthly_report['report_days']
+                last_day = max(previous_report_days)
+                last_hour = max(previous_report_days[last_day])[:2]
+                baseline_report_key = f'{previous_month}-{last_day}-{last_hour}'
+
+    map_agency_coverage: dict[str, dict[str, _AgencyCoverage]] = {}
+    baselines_by_month: dict[str, _AgencyBaselines] = {}
+    current_month = None
+    for report_key in sorted(map_reports):
+        if report_key <= baseline_report_key:
+            continue
+        report_month = report_key[:7]
+        if report_month != current_month:
+            if current_month is not None:
+                baselines_by_month[current_month] = deepcopy(baselines)
+            current_month = report_month
+
+        report_hour = report_key[-2:]
+        if not ALERT_START_HOUR <= int(report_hour) <= ALERT_END_HOUR:
+            continue
+        if map_compare[report_key].compare_type == 'h':
+            continue
+
+        report = map_reports[report_key]
+        feed_is_stale = abs(report.metadata.gtfs_rt_age) > 60
+        scheduled_by_agency = report.gtfs_trips_active_data['trips_active_by_agency']
+        hour_baselines = baselines.setdefault(report_hour, {})
+        agency_coverage: dict[str, _AgencyCoverage] = {}
+        for agency_id, scheduled_count in scheduled_by_agency.items():
+            if scheduled_count <= MIN_AGENCY_SCHEDULED_TRIPS:
+                continue
+
+            active_count = report.gtfs_rt_active_by_agency.get(agency_id, 0)
+            previous_samples = hour_baselines.setdefault(agency_id, [])
+            previous_average = None
+            coverage_drop = False
+            if previous_samples:
+                previous_average = mean(sample['active_count'] / sample['scheduled_count'] for sample in previous_samples)
+                coverage = active_count / scheduled_count
+                coverage_drop = coverage < previous_average * AGENCY_COVERAGE_THRESHOLD
+
+            agency_coverage[agency_id] = {
+                'active_count': active_count,
+                'scheduled_count': scheduled_count,
+                'previous_average': previous_average,
+                'sample_count': len(previous_samples),
+                'coverage_drop': coverage_drop,
+            }
+
+            if coverage_drop:
+                continue
+            if active_count == 0:
+                continue
+            if feed_is_stale:
+                continue
+            previous_samples.append({
+                'day': report_key[:10],
+                'active_count': active_count,
+                'scheduled_count': scheduled_count,
+            })
+            if len(previous_samples) > AGENCY_BASELINE_DAYS:
+                del previous_samples[0]
+
+        if agency_coverage:
+            map_agency_coverage[report_key] = agency_coverage
+
+    if current_month is not None:
+        baselines_by_month[current_month] = baselines
+
+    return map_agency_coverage, baselines_by_month
+
+
+def _compute_and_save_monthly_report(
+    app_config: Any,
+    report_filter_ym: str,
+    map_reports: dict[str, GTFS_RT_Static_Report],
+    map_compare: dict[str, GTFS_RT_Static_Report_Compare_Info],
+    map_agency_coverage: dict[str, dict[str, _AgencyCoverage]],
+    baselines_by_month: dict[str, _AgencyBaselines],
+):
     #                   YYYY-MM  >    DD    >   HH > GTFS_RT_Static_Report_Metadata
     map_reports_by_hr: dict[str, dict[str, dict[str, GTFS_RT_Static_Report_Metadata]]] = {}
     map_compare_by_hr: dict[str, dict[str, dict[str, GTFS_RT_Static_Report_Compare_Info]]] = {}
     map_gtfs_rt_by_agency: dict[str, dict[str, dict[str, dict[str, int]]]] = {}
     map_gtfs_rt_active_by_agency: dict[str, dict[str, dict[str, dict[str, int]]]] = {}
     map_trips_active_by_agency: dict[str, dict[str, dict[str, dict[str, int]]]] = {}
+    map_agency_coverage_by_month: dict[str, dict[str, dict[str, dict[str, _AgencyCoverage]]]] = {}
     for report_key, report in map_reports.items():
         # 2025-07-01-00
         report_key_parts = report_key.split('-')
@@ -230,6 +355,7 @@ def _compute_and_save_monthly_report(app_config: Any, report_filter_ym: str, map
             map_gtfs_rt_by_agency[report_ym] = {}
             map_gtfs_rt_active_by_agency[report_ym] = {}
             map_trips_active_by_agency[report_ym] = {}
+            map_agency_coverage_by_month[report_ym] = {}
         
         if report_day_f not in map_reports_by_hr[report_ym]:
             map_reports_by_hr[report_ym][report_day_f] = {}
@@ -237,6 +363,7 @@ def _compute_and_save_monthly_report(app_config: Any, report_filter_ym: str, map
             map_gtfs_rt_by_agency[report_ym][report_day_f] = {}
             map_gtfs_rt_active_by_agency[report_ym][report_day_f] = {}
             map_trips_active_by_agency[report_ym][report_day_f] = {}
+            map_agency_coverage_by_month[report_ym][report_day_f] = {}
             
         map_reports_by_hr[report_ym][report_day_f][report_hour_f] = report.metadata
         map_gtfs_rt_by_agency[report_ym][report_day_f][report_hour_f] = report.gtfs_rt_by_agency
@@ -244,6 +371,8 @@ def _compute_and_save_monthly_report(app_config: Any, report_filter_ym: str, map
         map_trips_active_by_agency[report_ym][report_day_f][report_hour_f] = report.gtfs_trips_active_data['trips_active_by_agency']
         if report_key in map_compare:
             map_compare_by_hr[report_ym][report_day_f][report_hour_f] = map_compare[report_key]
+        if report_key in map_agency_coverage:
+            map_agency_coverage_by_month[report_ym][report_day_f][report_hour_f] = map_agency_coverage[report_key]
     # loop reports
     
     report_now = datetime.now()
@@ -251,7 +380,6 @@ def _compute_and_save_monthly_report(app_config: Any, report_filter_ym: str, map
     report_comments = f'generated {report_now_f} with {Path(__file__).name}'
     
     for report_ym, report_data in map_reports_by_hr.items():
-        report_year_f, _, report_month_f = report_ym.partition('-')
         report_compare_data = map_compare_by_hr[report_ym]
         
         monthly_report = GTFS_RT_Static_Monthly_Report(
@@ -264,11 +392,10 @@ def _compute_and_save_monthly_report(app_config: Any, report_filter_ym: str, map
             trips_active_by_agency=map_trips_active_by_agency[report_ym],
         )
         monthly_report_json = monthly_report.as_json()
+        monthly_report_json['agency_coverage_days'] = map_agency_coverage_by_month[report_ym]
+        monthly_report_json['agency_coverage_baselines'] = baselines_by_month.get(report_ym, {})
         
-        monthly_report_path_s: str = app_config['resource_paths']['gtfs_rt_static_mo_json']
-        monthly_report_path_s = monthly_report_path_s.replace('[YEAR]', report_year_f)
-        monthly_report_path_s = monthly_report_path_s.replace('[MONTH]', report_month_f)
-        monthly_report_path = Path(monthly_report_path_s)
+        monthly_report_path = _monthly_report_path(app_config, report_ym)
         
         export_json_to_file(monthly_report_json, json_path=monthly_report_path, pretty_print=True)
         log_message(f'... saved {report_ym} to {monthly_report_path.name}')
@@ -354,37 +481,27 @@ def _load_agencies_without_gtfs_rt(gtfs_db_path: Path) -> list[_AgencyRow]:
 
 
 def _agency_coverage_error(
-    report: GTFS_RT_Static_Report,
-    previous_reports: list[GTFS_RT_Static_Report],
+    agency_coverage: dict[str, _AgencyCoverage],
 ) -> Optional[_AlertSection]:
     agency_rows: list[list[str]] = []
-    scheduled_by_agency = report.gtfs_trips_active_data['trips_active_by_agency']
-    for agency_id, scheduled_count in sorted(scheduled_by_agency.items()):
-        if scheduled_count <= MIN_AGENCY_SCHEDULED_TRIPS:
+    for agency_id, comparison in sorted(agency_coverage.items()):
+        if not comparison['coverage_drop']:
+            continue
+        average_coverage = comparison['previous_average']
+        if average_coverage is None:
             continue
 
-        previous_coverages: list[float] = []
-        for previous_report in previous_reports:
-            previous_scheduled = previous_report.gtfs_trips_active_data['trips_active_by_agency'].get(agency_id, 0)
-            if previous_scheduled > MIN_AGENCY_SCHEDULED_TRIPS:
-                previous_active = previous_report.gtfs_rt_active_by_agency.get(agency_id, 0)
-                previous_coverages.append(previous_active / previous_scheduled)
-
-        if not previous_coverages:
-            continue
-
-        average_coverage = mean(previous_coverages)
-        active_count = report.gtfs_rt_active_by_agency.get(agency_id, 0)
+        active_count = comparison['active_count']
+        scheduled_count = comparison['scheduled_count']
         coverage = active_count / scheduled_count
-        if coverage < average_coverage * AGENCY_COVERAGE_THRESHOLD:
-            active_count_text = _format_message_count(active_count)
-            scheduled_count_text = _format_message_count(scheduled_count)
-            agency_rows.append([
-                agency_id,
-                f'{active_count_text} / {scheduled_count_text}',
-                f'{coverage:.1%}',
-                f'{average_coverage:.1%}',
-            ])
+        active_count_text = _format_message_count(active_count)
+        scheduled_count_text = _format_message_count(scheduled_count)
+        agency_rows.append([
+            agency_id,
+            f'{active_count_text} / {scheduled_count_text}',
+            f'{coverage:.1%}',
+            f'{average_coverage:.1%}',
+        ])
 
     if not agency_rows:
         return None
@@ -400,6 +517,7 @@ def _agency_coverage_error(
 def _analyse_last_report(
     map_reports: dict[str, GTFS_RT_Static_Report],
     map_compare: dict[str, GTFS_RT_Static_Report_Compare_Info],
+    map_agency_coverage: dict[str, dict[str, _AgencyCoverage]],
     gtfs_dbs_path: Path,
 ):
     report_now = datetime.now()
@@ -407,7 +525,7 @@ def _analyse_last_report(
     
     # ignore outside of normal hours
     report_hr = int(report_now_f[-2:])
-    if (report_hr < 6) or (report_hr > 18):
+    if not ALERT_START_HOUR <= report_hr <= ALERT_END_HOUR:
         return
     
     # compare report is not available, dont throw an error
@@ -477,8 +595,8 @@ def _analyse_last_report(
                 lines=[f'ERROR - GTFS-RT age is greater than 60 seconds: {report.gtfs_rt_age}'],
             ))
 
-        previous_reports = [map_reports[f'{previous_day}-{report_hr:02d}'] for previous_day in report_compare.map_days]
-        agency_coverage_error = _agency_coverage_error(report_data, previous_reports)
+        agency_coverage = map_agency_coverage.get(report_now_f, {})
+        agency_coverage_error = _agency_coverage_error(agency_coverage)
         if agency_coverage_error is not None:
             error_sections.append(agency_coverage_error)
 
@@ -526,14 +644,15 @@ def main():
     # loop compare
     log_message('... finished compare files')
     
-    _compute_and_save_monthly_report(app_config, report_filter_ym, map_reports, map_compare)
+    map_agency_coverage, baselines_by_month = _compute_agency_coverage(app_config, report_filter_ym, map_reports, map_compare)
+    _compute_and_save_monthly_report(app_config, report_filter_ym, map_reports, map_compare, map_agency_coverage, baselines_by_month)
     
     log_message('... DONE')
     print(header_separator_s)
     
     if args.check_errors:
         gtfs_dbs_path = Path(app_config['resource_paths']['gtfs_db']).parent
-        _analyse_last_report(map_reports, map_compare, gtfs_dbs_path)
+        _analyse_last_report(map_reports, map_compare, map_agency_coverage, gtfs_dbs_path)
 
 if __name__ == "__main__":
     main()
