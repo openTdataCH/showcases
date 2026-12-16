@@ -491,12 +491,9 @@ def _load_agencies_without_gtfs_rt(gtfs_db_path: Path) -> list[_AgencyRow]:
     return agencies
 
 
-class _AgencyBoundsRow(TypedDict):
-    agency_id: str
-    west: float
-    south: float
-    east: float
-    north: float
+class _AgencyDetailsRow(_AgencyRow):
+    center_lon: Optional[float]
+    center_lat: Optional[float]
 
 
 def _trafimage_url(lon: float, lat: float) -> str:
@@ -515,49 +512,62 @@ def _trafimage_url(lon: float, lat: float) -> str:
     return map_url
 
 
-def _load_agency_map_links(gtfs_db_path: Path, agency_ids: list[str]) -> dict[str, str]:
-    map_links: dict[str, str] = {}
+def _load_agency_details(gtfs_db_path: Path, agency_ids: list[str]) -> dict[str, _AgencyDetailsRow]:
+    details_by_agency: dict[str, _AgencyDetailsRow] = {}
     if not gtfs_db_path.is_file():
-        return map_links
+        return details_by_agency
 
     placeholders = ', '.join(['?'] * len(agency_ids))
     sql = f'''
-        SELECT r.agency_id,
-               MIN(s.stop_lon) AS west, MIN(s.stop_lat) AS south,
-               MAX(s.stop_lon) AS east, MAX(s.stop_lat) AS north
-        FROM routes AS r
-        JOIN trips AS t ON t.route_id = r.route_id
-        JOIN stop_times AS st ON st.trip_id = t.trip_id
-        JOIN stops AS s ON s.stop_id = st.stop_id
-        WHERE r.agency_id IN ({placeholders})
-        GROUP BY r.agency_id
+        SELECT a.agency_id, a.agency_name,
+               (MIN(s.stop_lon) + MAX(s.stop_lon)) / 2.0 AS center_lon,
+               (MIN(s.stop_lat) + MAX(s.stop_lat)) / 2.0 AS center_lat
+        FROM agency AS a
+        LEFT JOIN routes AS r ON r.agency_id = a.agency_id
+        LEFT JOIN trips AS t ON t.route_id = r.route_id
+        LEFT JOIN stop_times AS st ON st.trip_id = t.trip_id
+        LEFT JOIN stops AS s ON s.stop_id = st.stop_id
+        WHERE a.agency_id IN ({placeholders})
+        GROUP BY a.agency_id, a.agency_name
     '''
     db_uri = f'{gtfs_db_path.resolve().as_uri()}?mode=ro'
     try:
         with closing(sqlite3.connect(db_uri, uri=True)) as db:
             db.row_factory = sqlite3.Row
             for db_row in db.execute(sql, agency_ids):
-                bounds = cast(_AgencyBoundsRow, dict(db_row))
-                center_lon = (bounds['west'] + bounds['east']) / 2
-                center_lat = (bounds['south'] + bounds['north']) / 2
-                map_links[bounds['agency_id']] = _trafimage_url(center_lon, center_lat)
+                details = cast(_AgencyDetailsRow, dict(db_row))
+                details_by_agency[details['agency_id']] = details
     except sqlite3.Error as error:
-        log_message(f'Could not load agency map bounds from {gtfs_db_path.name}: {error}')
+        log_message(f'Could not load agency details from {gtfs_db_path.name}: {error}')
 
-    return map_links
+    return details_by_agency
 
 
 def _agency_coverage_error(
     agency_coverage: dict[str, _AgencyCoverage],
     gtfs_db_path: Path,
 ) -> Optional[_AlertSection]:
+    agency_ids = [agency_id for agency_id, comparison in agency_coverage.items() if comparison['coverage_drop']]
+    if not agency_ids:
+        return None
+
+    details_by_agency = _load_agency_details(gtfs_db_path, agency_ids)
     agency_rows: list[list[str]] = []
-    for agency_id, comparison in sorted(agency_coverage.items()):
-        if not comparison['coverage_drop']:
-            continue
+    map_links: dict[str, str] = {}
+    for agency_id in sorted(agency_ids):
+        comparison = agency_coverage[agency_id]
         average_coverage = comparison['previous_average']
         if average_coverage is None:
             continue
+
+        agency_name = '—'
+        details = details_by_agency.get(agency_id)
+        if details is not None:
+            agency_name = details['agency_name']
+            center_lon = details['center_lon']
+            center_lat = details['center_lat']
+            if center_lon is not None and center_lat is not None:
+                map_links[agency_id] = _trafimage_url(center_lon, center_lat)
 
         active_count = comparison['active_count']
         scheduled_count = comparison['scheduled_count']
@@ -566,6 +576,7 @@ def _agency_coverage_error(
         scheduled_count_text = _format_message_count(scheduled_count)
         agency_rows.append([
             agency_id,
+            agency_name,
             f'{active_count_text} / {scheduled_count_text}',
             f'{coverage:.1%}',
             f'{average_coverage:.1%}',
@@ -574,13 +585,11 @@ def _agency_coverage_error(
     if not agency_rows:
         return None
 
-    agency_ids = [row[0] for row in agency_rows]
-    map_links = _load_agency_map_links(gtfs_db_path, agency_ids)
     section = _AlertSection(
         subject_suffix='Agency coverage drop',
         lines=['Realtime coverage fell below half the previous working-day average for these agencies.'],
         table=_AgencyTable(
-            headers=['Agency ID', 'Map', 'Active RT / Scheduled', 'Coverage', 'Previous average'],
+            headers=['Agency ID', 'Map', 'Name', 'Active RT / Scheduled', 'Coverage', 'Previous average'],
             rows=agency_rows,
             map_links=map_links,
         ),
