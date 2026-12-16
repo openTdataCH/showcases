@@ -31,17 +31,16 @@ _run_comparison() {
 _render_html_report() {
     local report
     report=$(cat)
-    printf '%s\n' 'Subject: FAIL: GTFS-RT -static compare issue' \
-        'MIME-Version: 1.0' 'Content-Type: text/html; charset=UTF-8' \
-        'Content-Transfer-Encoding: 8bit' ''
-    if [[ "$report" == '<!doctype html>'* ]]; then
+    if [[ "$report" == 'Subject: GTFS-RT monitor: '* ]]; then
         printf '%s\n' "$report"
         return
     fi
 
+    printf '%s\n' 'Subject: GTFS-RT monitor: Hourly Report Issue' \
+        'MIME-Version: 1.0' 'Content-Type: text/html; charset=UTF-8' \
+        'Content-Transfer-Encoding: 8bit' ''
     printf '%s\n' '<!doctype html>' '<html><body>' \
-        '<h2>GTFS-RT -static compare issue</h2>' \
-        '<p><a href="https://gtfs-rt.ch">Open dashboard</a></p>' \
+        '<p>The GTFS-RT hourly monitor found a processing issue.</p>' \
         '<pre style="white-space: pre-wrap;">'
     printf '%s\n' "$report" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
     printf '%s\n' '</pre>' '</body></html>'
