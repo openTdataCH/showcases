@@ -277,14 +277,19 @@ def _format_message_count(count: int) -> str:
     return formatted_count
 
 
-def _format_error_email(error_message_lines: list[str]) -> str:
-    error_message_html = '<br>\n'.join(escape(line) for line in error_message_lines)
+def _format_error_email(error_sections: list[list[str]]) -> str:
+    sections_html: list[str] = []
+    for section in error_sections:
+        section_html = '<br>\n'.join(escape(line) for line in section)
+        sections_html.append(f'<p>{section_html}</p>')
+    error_message_html = '\n<hr>\n'.join(sections_html)
     email_html = (
         '<!doctype html>\n'
         '<html><body>\n'
         '<h2>GTFS-RT -static compare issue</h2>\n'
         '<p>Open dashboard <a href="https://gtfs-rt.ch">https://gtfs-rt.ch</a></p>\n'
-        f'<p>{error_message_html}</p>\n'
+        '<hr>\n'
+        f'{error_message_html}\n'
         '</body></html>'
     )
     return email_html
@@ -430,14 +435,8 @@ def _analyse_last_report(
         if agency_coverage_lines:
             error_sections.append(agency_coverage_lines)
 
-    error_message_lines: list[str] = []
-    for section in error_sections:
-        if error_message_lines:
-            error_message_lines.append('')
-        error_message_lines.extend(section)
-
-    if error_message_lines:
-        raise SystemExit(_format_error_email(error_message_lines))
+    if error_sections:
+        raise SystemExit(_format_error_email(error_sections))
 
 def main():
     app_path = Path(os.path.realpath(__file__)).parent
