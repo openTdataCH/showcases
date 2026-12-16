@@ -16,14 +16,25 @@ symlink_latest $LOGFILE
 DETAIL_REPORT_DATE_F=$(printf '%s\n' "$LOGFILE" | grep -Eo '[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}')
 DETAIL_REPORT_URL="https://tools.opentransportdata.swiss/gtfs-rt-static-report/detail/$DETAIL_REPORT_DATE_F.json"
 
-echo "GTFS-RT -static compare issue"
-echo "Dashboard: https://gtfs-rt.ch/"
-echo ""
+_run_comparison() {
+    echo "Step 1/2: running cli_compare_latest.py ..."
+    if "$PYTHON_PATH" "$TOOL_FOLDER_PATH/cli_compare_latest.py" >>"$LOGFILE"; then
+        echo ""
+    else
+        return "$?"
+    fi
 
-echo "Step 1/2: running cli_compare_latest.py ..."
-$PYTHON_PATH $TOOL_FOLDER_PATH/cli_compare_latest.py >>"$LOGFILE"
-echo ""
+    echo "Step 2/2: running cli_aggregate_monthly_reports_json.py ..."
+    "$PYTHON_PATH" "$TOOL_FOLDER_PATH/cli_aggregate_monthly_reports_json.py" --check-errors >>"$LOGFILE"
+}
 
-echo "Step 2/2: running cli_aggregate_monthly_reports_json.py ..."
-$PYTHON_PATH $TOOL_FOLDER_PATH/cli_aggregate_monthly_reports_json.py --check-errors >>"$LOGFILE"
-echo ""
+_render_html_report() {
+    printf '%s\n' '<!doctype html>' '<html><body>' \
+        '<h2>GTFS-RT -static compare issue</h2>' \
+        '<p>Open dashboard <a href="https://gtfs-rt.ch">https://gtfs-rt.ch</a></p>' \
+        '<pre style="white-space: pre-wrap;">'
+    sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+    printf '%s\n' '</pre>' '</body></html>'
+}
+
+_run_comparison 2>&1 | _render_html_report
