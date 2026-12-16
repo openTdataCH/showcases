@@ -20,6 +20,9 @@ from compare_gtfs_rt_static.models.gtfs_rt_static_report import GTFS_RT_Static_R
 from compare_gtfs_rt_static.gtfs_controller import gtfs_rt_static_report_file_regexp, header_separator_s
 
 is_verbose_mode = False
+DROP_FRACTION = 0.05
+MIN_AGENCY_SCHEDULED_TRIPS = 30
+AGENCY_COVERAGE_THRESHOLD = 0.5
 
 def _compute_compare(app_config: Any, report_key: str, map_hr_report: dict[str, GTFS_RT_Static_Report_Metadata], map_compare: dict[str, GTFS_RT_Static_Report_Compare_Info]):
     compare_info = GTFS_RT_Static_Report_Compare_Info(
@@ -90,7 +93,7 @@ def _compute_compare(app_config: Any, report_key: str, map_hr_report: dict[str, 
     if has_prev_data and is_relevant:
         prev_values = compare_info.map_days.values()
         measure_mean = median(prev_values)
-        drop_line = measure_mean * (1 - 0.05)
+        drop_line = measure_mean * (1 - DROP_FRACTION)
         
         report = map_hr_report[report_key]
         report_value = report.total_active_rows_no
@@ -305,6 +308,47 @@ def _load_agencies_without_gtfs_rt(gtfs_db_path: Path) -> list[_AgencyRow]:
     return agencies
 
 
+def _agency_coverage_error_lines(
+    report: GTFS_RT_Static_Report,
+    previous_reports: list[GTFS_RT_Static_Report],
+) -> list[str]:
+    agency_lines: list[str] = []
+    scheduled_by_agency = report.gtfs_trips_active_data['trips_active_by_agency']
+    for agency_id, scheduled_count in sorted(scheduled_by_agency.items()):
+        if scheduled_count <= MIN_AGENCY_SCHEDULED_TRIPS:
+            continue
+
+        previous_coverages: list[float] = []
+        for previous_report in previous_reports:
+            previous_scheduled = previous_report.gtfs_trips_active_data['trips_active_by_agency'].get(agency_id, 0)
+            if previous_scheduled > MIN_AGENCY_SCHEDULED_TRIPS:
+                previous_active = previous_report.gtfs_rt_active_by_agency.get(agency_id, 0)
+                previous_coverages.append(previous_active / previous_scheduled)
+
+        if not previous_coverages:
+            continue
+
+        average_coverage = mean(previous_coverages)
+        active_count = report.gtfs_rt_active_by_agency.get(agency_id, 0)
+        coverage = active_count / scheduled_count
+        if coverage < average_coverage * AGENCY_COVERAGE_THRESHOLD:
+            active_count_text = _format_message_count(active_count)
+            scheduled_count_text = _format_message_count(scheduled_count)
+            agency_lines.append(
+                f'{agency_id} — {active_count_text} / {scheduled_count_text} — {coverage:.1%} — {average_coverage:.1%}'
+            )
+
+    error_message_lines: list[str] = []
+    if agency_lines:
+        error_message_lines = [
+            'Realtime coverage fell below half the previous working-day average for these agencies.',
+            '',
+            'Agency ID — Active RT / Scheduled — Coverage — Previous average',
+        ]
+        error_message_lines.extend(agency_lines)
+    return error_message_lines
+
+
 def _analyse_last_report(
     map_reports: dict[str, GTFS_RT_Static_Report],
     map_compare: dict[str, GTFS_RT_Static_Report_Compare_Info],
@@ -378,6 +422,10 @@ def _analyse_last_report(
             error_message_lines = [
                 f'ERROR - GTFS-RT age is greater than 60 seconds: {report.gtfs_rt_age}',
             ]
+
+        if not error_message_lines:
+            previous_reports = [map_reports[f'{previous_day}-{report_hr:02d}'] for previous_day in report_compare.map_days]
+            error_message_lines = _agency_coverage_error_lines(report_data, previous_reports)
 
     if error_message_lines:
         raise SystemExit(_format_error_email(error_message_lines))
