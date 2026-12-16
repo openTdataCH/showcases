@@ -502,7 +502,7 @@ def _trafimage_url(lon: float, lat: float) -> str:
     earth_radius = 6378137
     x = earth_radius * radians(lon)
     y = earth_radius * log(tan(pi / 4 + radians(lat) / 2))
-    center_query = urlencode({'x': round(x), 'y': round(y), 'z': 12})
+    center_query = urlencode({'x': round(x), 'y': round(y), 'z': 14})
     map_url = (
         'https://maps2.trafimage.ch/ch.sbb.netzkarte?'
         'baselayers=ch.sbb.netzkarte,ch.sbb.netzkarte.dark,ch.sbb.netzkarte.luftbild.group,'
