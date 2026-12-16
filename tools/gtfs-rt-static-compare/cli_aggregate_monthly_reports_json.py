@@ -7,11 +7,12 @@ from html import escape
 
 from pathlib import Path
 
-from typing import Any, List, Optional
+from typing import Any, List, Optional, TypedDict, cast
 
 from statistics import mean, median
 
 from compare_gtfs_rt_static.helpers.config_helpers import load_yaml_config
+from compare_gtfs_rt_static.helpers.db_engine import SQLiteDBEngine
 from compare_gtfs_rt_static.helpers.json_helpers import load_json_from_file, export_json_to_file
 from compare_gtfs_rt_static.helpers.log_helpers import log_message
 
@@ -179,6 +180,7 @@ def _fetch_map_reports(app_config: Any, report_filter_ym: str) -> dict[str, GTFS
             sys.exit(1)
         
         report_json = load_json_from_file(report_path)
+        report_json.pop('agencies_missing_from_go_realtime', None)
         report = GTFS_RT_Static_Report.from_json(report_json)
         
         report_year_f = file_matches[1]
@@ -285,7 +287,29 @@ def _format_error_email(error_message_lines: list[str]) -> str:
     return email_html
 
 
-def _analyse_last_report(map_reports: dict[str, GTFS_RT_Static_Report_Metadata], map_compare: dict[str, GTFS_RT_Static_Report_Compare_Info]):
+class _AgencyRow(TypedDict):
+    agency_id: str
+    agency_name: str
+
+
+def _load_agencies_without_gtfs_rt(gtfs_db_path: Path) -> list[_AgencyRow]:
+    db = SQLiteDBEngine(db_path=gtfs_db_path)
+    sql = '''
+        SELECT agency.agency_id, agency.agency_name
+        FROM agency
+        JOIN link_agency ON link_agency.agency_id = agency.agency_id
+        WHERE link_agency.has_gtfs_rt = 0
+        ORDER BY agency.agency_id
+    '''
+    agencies = cast(list[_AgencyRow], db.query(sql))
+    return agencies
+
+
+def _analyse_last_report(
+    map_reports: dict[str, GTFS_RT_Static_Report],
+    map_compare: dict[str, GTFS_RT_Static_Report_Compare_Info],
+    gtfs_dbs_path: Path,
+):
     report_now = datetime.now()
     report_now_f = report_now.strftime('%Y-%m-%d-%H')
     
@@ -304,11 +328,12 @@ def _analyse_last_report(map_reports: dict[str, GTFS_RT_Static_Report_Metadata],
     if report_compare.compare_type == 'h':
         return
     
-    report = map_reports.get(report_now_f)
+    report_data = map_reports.get(report_now_f)
     error_message_lines: list[str] = []
-    if report is None:
+    if report_data is None:
         error_message_lines.append(f'ERROR - cant find {report_now_f} report, is GTFS-RT endpoint working?')
     else:
+        report = report_data.metadata
         if report_compare.compare_type == 'w_p':
             active_count = _format_message_count(report.total_active_rows_no)
             drop_line = _format_message_count(round(report_compare.drop_line))
@@ -324,8 +349,30 @@ def _analyse_last_report(map_reports: dict[str, GTFS_RT_Static_Report_Metadata],
         if report.tripNOK_NOJP_no > 0:
             unmatched_count = _format_message_count(report.tripNOK_NOJP_no)
             error_message_lines = [
-                f'ERROR - GTFS-RT / -static is out of sync, discovered {unmatched_count} items not in GTFS-static',
+                f'Found {unmatched_count} GTFS-RT messages with no matching trip among GO-Realtime agencies.',
             ]
+            gtfs_db_path = gtfs_dbs_path / report.gtfs_db_filename
+            missing_agency_lines: list[str] = []
+            missing_count = 0
+            if gtfs_db_path.is_file():
+                for agency in _load_agencies_without_gtfs_rt(gtfs_db_path):
+                    agency_id = agency['agency_id']
+                    active_count = report_data.gtfs_rt_active_by_agency.get(agency_id, 0)
+                    if active_count > 0:
+                        missing_count += active_count
+                        message_count = _format_message_count(active_count)
+                        missing_agency_lines.append(f"{agency_id} — {agency['agency_name']} — {message_count}")
+            else:
+                error_message_lines.append(f'Could not check agency membership because {report.gtfs_db_filename} is unavailable.')
+
+            if missing_agency_lines:
+                missing_count_text = _format_message_count(missing_count)
+                error_message_lines = [
+                    f'Found {missing_count_text} active GTFS-RT messages from agencies missing from GO-Realtime.',
+                    '',
+                    'Agency ID — Name — Messages',
+                ]
+                error_message_lines.extend(missing_agency_lines)
 
         if abs(report.gtfs_rt_age) > 60:
             error_message_lines = [
@@ -348,7 +395,6 @@ def main():
     
     args = parser.parse_args()
     user_report_filter_ym = args.month
-    user_check_errors = args.check_errors
 
     report_filter_ym = user_report_filter_ym
     if report_filter_ym is None:
@@ -378,8 +424,9 @@ def main():
     log_message('... DONE')
     print(header_separator_s)
     
-    if user_check_errors:
-        _analyse_last_report(map_report_metadata, map_compare)
+    if args.check_errors:
+        gtfs_dbs_path = Path(app_config['resource_paths']['gtfs_db']).parent
+        _analyse_last_report(map_reports, map_compare, gtfs_dbs_path)
 
 if __name__ == "__main__":
     main()
