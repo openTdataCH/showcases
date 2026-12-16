@@ -3,6 +3,7 @@ import os, sys
 import re
 import argparse
 from datetime import datetime, date, timedelta
+from html import escape
 
 from pathlib import Path
 
@@ -265,6 +266,18 @@ def _compute_and_save_monthly_report(app_config: Any, report_filter_ym: str, map
         log_message(f'... saved {report_ym} to {monthly_report_path.name}')
     # loop months
 
+def _format_error_email(error_message: str) -> str:
+    email_html = (
+        '<!doctype html>\n'
+        '<html><body>\n'
+        '<h2>GTFS-RT -static compare issue</h2>\n'
+        '<p>Open dashboard <a href="https://gtfs-rt.ch">https://gtfs-rt.ch</a></p>\n'
+        f'<p>{escape(error_message)}</p>\n'
+        '</body></html>'
+    )
+    return email_html
+
+
 def _analyse_last_report(map_reports: dict[str, GTFS_RT_Static_Report_Metadata], map_compare: dict[str, GTFS_RT_Static_Report_Compare_Info]):
     report_now = datetime.now()
     report_now_f = report_now.strftime('%Y-%m-%d-%H')
@@ -284,27 +297,22 @@ def _analyse_last_report(map_reports: dict[str, GTFS_RT_Static_Report_Metadata],
     if report_compare.compare_type == 'h':
         return
     
+    report = map_reports.get(report_now_f)
     error_message = None
-    
-    if report_now_f not in map_reports:
+    if report is None:
         error_message = f'ERROR - cant find {report_now_f} report, is GTFS-RT endpoint working?'
-        
-    if error_message is not None:
-        raise Exception(error_message)
-    
-    report = map_reports[report_now_f]
-    
-    if report_compare.compare_type == 'w_p':
-        error_message = f'ERROR - DROP detected in number of GTFS-RT items'
+    else:
+        if report_compare.compare_type == 'w_p':
+            error_message = f'ERROR - DROP detected in number of GTFS-RT items'
 
-    if report.tripNOK_NOJP_no > 0:
-        error_message = f'ERROR - GTFS-RT / -static is out of sync, discovered {report.tripNOK_NOJP_no} items not in GTFS-static'
-        
-    if abs(report.gtfs_rt_age) > 60:
-        error_message = f'ERROR - GTFS-RT age is greater than 60 seconds: {report.gtfs_rt_age}'
-                
+        if report.tripNOK_NOJP_no > 0:
+            error_message = f'ERROR - GTFS-RT / -static is out of sync, discovered {report.tripNOK_NOJP_no} items not in GTFS-static'
+
+        if abs(report.gtfs_rt_age) > 60:
+            error_message = f'ERROR - GTFS-RT age is greater than 60 seconds: {report.gtfs_rt_age}'
+
     if error_message is not None:
-        raise Exception(error_message)
+        raise SystemExit(_format_error_email(error_message))
 
 def main():
     app_path = Path(os.path.realpath(__file__)).parent
