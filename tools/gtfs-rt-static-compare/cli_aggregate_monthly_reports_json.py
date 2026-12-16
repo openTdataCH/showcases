@@ -4,6 +4,7 @@ import re
 import argparse
 from dataclasses import dataclass
 from datetime import datetime, date, timedelta
+from email.message import EmailMessage
 from html import escape
 
 from pathlib import Path
@@ -287,6 +288,7 @@ class _AgencyTable:
 
 @dataclass
 class _AlertSection:
+    subject_suffix: str
     lines: list[str]
     table: Optional[_AgencyTable] = None
 
@@ -297,9 +299,9 @@ def _format_agency_table(table: _AgencyTable) -> str:
     for row in table.rows:
         agency_id = row[0]
         agency_query = urlencode({'agency': agency_id})
-        agency_link = f'<a href="https://gtfs-rt.ch/?{agency_query}">{escape(agency_id)}</a>'
+        agency_link = f'<a href="https://gtfs-rt.ch/?{agency_query}">Open in dashboard</a>'
         cells_html = ''.join(f'<td>{escape(value)}</td>' for value in row[1:])
-        rows_html.append(f'<tr><td>{agency_link}</td>{cells_html}</tr>')
+        rows_html.append(f'<tr><td>{escape(agency_id)} ({agency_link})</td>{cells_html}</tr>')
     body_html = '\n'.join(rows_html)
     table_html = (
         '<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse;">\n'
@@ -319,11 +321,13 @@ def _format_error_email(error_sections: list[_AlertSection]) -> str:
             section_html += '\n' + _format_agency_table(section.table)
         sections_html.append(section_html)
     error_message_html = '\n<hr>\n'.join(sections_html)
+    issue_label = 'issue'
+    if len(error_sections) > 1:
+        issue_label = 'issues'
     email_html = (
         '<!doctype html>\n'
         '<html><body>\n'
-        '<h2>GTFS-RT -static compare issue</h2>\n'
-        '<p>Open dashboard <a href="https://gtfs-rt.ch">https://gtfs-rt.ch</a></p>\n'
+        f'<p>The GTFS-RT hourly monitor found the following {issue_label}:</p>\n'
         '<hr>\n'
         f'{error_message_html}\n'
         '</body></html>'
@@ -386,6 +390,7 @@ def _agency_coverage_error(
         return None
 
     section = _AlertSection(
+        subject_suffix='Agency coverage drop',
         lines=['Realtime coverage fell below half the previous working-day average for these agencies.'],
         table=_AgencyTable(['Agency ID', 'Active RT / Scheduled', 'Coverage', 'Previous average'], agency_rows),
     )
@@ -418,7 +423,10 @@ def _analyse_last_report(
     report_data = map_reports.get(report_now_f)
     error_sections: list[_AlertSection] = []
     if report_data is None:
-        error_sections.append(_AlertSection([f'ERROR - cant find {report_now_f} report, is GTFS-RT endpoint working?']))
+        error_sections.append(_AlertSection(
+            subject_suffix='Missing report',
+            lines=[f'ERROR - cant find {report_now_f} report, is GTFS-RT endpoint working?'],
+        ))
     else:
         report = report_data.metadata
         if report_compare.compare_type == 'w_p':
@@ -432,7 +440,7 @@ def _analyse_last_report(
             ]
             for previous_day, previous_count in report_compare.map_days.items():
                 drop_lines.append(f'{previous_day} — {_format_message_count(previous_count)}')
-            error_sections.append(_AlertSection(drop_lines))
+            error_sections.append(_AlertSection('Network-wide drop', drop_lines))
 
         if report.tripNOK_NOJP_no > 0:
             unmatched_count = _format_message_count(report.tripNOK_NOJP_no)
@@ -456,16 +464,18 @@ def _analyse_last_report(
             if missing_agency_rows:
                 missing_count_text = _format_message_count(missing_count)
                 error_sections.append(_AlertSection(
+                    subject_suffix='Missing GO-Realtime agencies',
                     lines=[f'Found {missing_count_text} active GTFS-RT messages from agencies missing from GO-Realtime.'],
                     table=_AgencyTable(['Agency ID', 'Name', 'Messages'], missing_agency_rows),
                 ))
             else:
-                error_sections.append(_AlertSection(unmatched_lines))
+                error_sections.append(_AlertSection('Trip mismatch', unmatched_lines))
 
         if abs(report.gtfs_rt_age) > 60:
-            error_sections.append(_AlertSection([
-                f'ERROR - GTFS-RT age is greater than 60 seconds: {report.gtfs_rt_age}',
-            ]))
+            error_sections.append(_AlertSection(
+                subject_suffix='Stale feed',
+                lines=[f'ERROR - GTFS-RT age is greater than 60 seconds: {report.gtfs_rt_age}'],
+            ))
 
         previous_reports = [map_reports[f'{previous_day}-{report_hr:02d}'] for previous_day in report_compare.map_days]
         agency_coverage_error = _agency_coverage_error(report_data, previous_reports)
@@ -473,7 +483,11 @@ def _analyse_last_report(
             error_sections.append(agency_coverage_error)
 
     if error_sections:
-        raise SystemExit(_format_error_email(error_sections))
+        subject_suffix = ' + '.join(section.subject_suffix for section in error_sections)
+        email_message = EmailMessage()
+        email_message['Subject'] = f'GTFS-RT monitor: {subject_suffix}'
+        email_message.set_content(_format_error_email(error_sections), subtype='html', cte='quoted-printable')
+        raise SystemExit(email_message.as_string())
 
 def main():
     app_path = Path(os.path.realpath(__file__)).parent
