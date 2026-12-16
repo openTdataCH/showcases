@@ -13,6 +13,7 @@ from .helpers.log_helpers import format_path, log_message
 from .gtfs_db import GTFS_DB, DayTripData
 
 from .models.gtfs_static_db_catalog import GTFS_Static_Catalog_Report, GTFS_Static_Catalog_Item
+from .models.gtfs_static_db import Route as RouteDB
 from .models.gtfs_rt import GTFS_RT_Response
 from .models.gtfs_rt_static_report import GTFS_RT_Static_Report, GTFS_RT_Static_Report_Metadata, GTFS_TripsActiveData
 
@@ -43,8 +44,20 @@ class GTFS_Controller:
     def load_gtfs_db(self, gtfs_catalog_item: GTFS_Static_Catalog_Item):
         return self._load_gtfs_db(gtfs_catalog_item)
     
-    def compare_gtfs_rt_from_file(self, gtfs_rt_response: GTFS_RT_Response, gtfs_rt_file_dt: datetime, gtfs_rt_path: Path, gtfs_catalog_item: GTFS_Static_Catalog_Item, map_day_data_trips: dict[str, DayTripData]):
-        self._compare_gtfs_rt_from_file(gtfs_rt_response, gtfs_rt_file_dt, gtfs_rt_path, gtfs_catalog_item, map_day_data_trips)
+    def compare_gtfs_rt_from_file(
+        self,
+        gtfs_rt_response: GTFS_RT_Response,
+        gtfs_rt_file_dt: datetime,
+        gtfs_rt_path: Path,
+        gtfs_catalog_item: GTFS_Static_Catalog_Item,
+        map_day_data_trips: dict[str, DayTripData],
+        map_routes: dict[str, RouteDB],
+    ):
+        self._compare_gtfs_rt_from_file(
+            gtfs_rt_response, gtfs_rt_file_dt, gtfs_rt_path, gtfs_catalog_item,
+            map_day_data_trips,
+            map_routes=map_routes,
+        )
         
     def compute_gtfs_db_dt(self, dt: datetime):
         return self._compute_gtfs_db_catalog_item(dt)
@@ -95,6 +108,7 @@ class GTFS_Controller:
             gtfs_rt_snapshot_path, gtfs_rt_response, 
             gtfs_catalog_item, 
             map_day_data_trips,
+            map_routes=gtfs_db.map_routes,
         )
         
         print()
@@ -142,11 +156,20 @@ class GTFS_Controller:
 
         return gtfs_db
     
-    def _compare_gtfs_rt_from_file(self, gtfs_rt_response: GTFS_RT_Response, gtfs_rt_file_dt: datetime, gtfs_rt_path: Path, gtfs_catalog_item: GTFS_Static_Catalog_Item, map_day_data_trips: dict[str, DayTripData]):
+    def _compare_gtfs_rt_from_file(
+        self,
+        gtfs_rt_response: GTFS_RT_Response,
+        gtfs_rt_file_dt: datetime,
+        gtfs_rt_path: Path,
+        gtfs_catalog_item: GTFS_Static_Catalog_Item,
+        map_day_data_trips: dict[str, DayTripData],
+        map_routes: dict[str, RouteDB],
+    ):
         self._compare_file_gtfs_rt_static(
             gtfs_rt_file_dt, gtfs_rt_path, gtfs_rt_response,
             gtfs_catalog_item,
             map_day_data_trips,
+            map_routes=map_routes,
         )
 
     @staticmethod
@@ -229,6 +252,7 @@ class GTFS_Controller:
             report_dt: datetime, gtfs_rt_path: Path, gtfs_rt_response: GTFS_RT_Response, 
             gtfs_catalog_item: GTFS_Static_Catalog_Item,
             map_day_data_trips: dict[str, DayTripData],
+            map_routes: dict[str, RouteDB],
         ):
         gtfs_rt_dt = datetime.fromtimestamp(gtfs_rt_response.header.timestamp)
 
@@ -296,18 +320,7 @@ class GTFS_Controller:
             if route_OK:
                 agency_id = day_data_trips['map_route_agency'][route_id]
 
-            if agency_id not in report_stats.gtfs_rt_by_agency:
-                report_stats.gtfs_rt_by_agency[agency_id] = 0
-            report_stats.gtfs_rt_by_agency[agency_id] += 1
-
             is_trip_active = trip_id in gtfs_active_trips_data['map_trip_ids']
-            if is_trip_active:
-                report_stats.metadata.total_active_rows_no += 1
-
-                if agency_id not in report_stats.gtfs_rt_active_by_agency:
-                    report_stats.gtfs_rt_active_by_agency[agency_id] = 0
-                report_stats.gtfs_rt_active_by_agency[agency_id] += 1
-            # endif is_trip_active
             
             if trip_OK and route_OK:
                 report_stats.metadata.tripOK_routeOK_no += 1
@@ -328,6 +341,20 @@ class GTFS_Controller:
             special_trip_id_matches = trip_id.startswith('ojp') or trip_id.startswith('atv')
             if not trip_OK and not special_trip_id_matches:
                 report_stats.metadata.tripNOK_NOJP_no += 1
+                route = map_routes.get(route_id)
+                if route is not None:
+                    agency_id = route.agency_id
+                    is_trip_active = True
+
+            if agency_id not in report_stats.gtfs_rt_by_agency:
+                report_stats.gtfs_rt_by_agency[agency_id] = 0
+            report_stats.gtfs_rt_by_agency[agency_id] += 1
+
+            if is_trip_active:
+                report_stats.metadata.total_active_rows_no += 1
+                if agency_id not in report_stats.gtfs_rt_active_by_agency:
+                    report_stats.gtfs_rt_active_by_agency[agency_id] = 0
+                report_stats.gtfs_rt_active_by_agency[agency_id] += 1
         # loop entity
 
         report_path = self.app_config['resource_paths']['gtfs_rt_static_report']

@@ -121,6 +121,7 @@ def main():
                 gtfs_rt_response, file_dt, gtfs_rt_file_path, 
                 gtfs_catalog_item, 
                 file_map_day_data_trips,
+                map_routes=gtfs_db.map_routes,
             )
         # loop files
         log_message('... done day')
