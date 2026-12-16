@@ -646,10 +646,6 @@ def _analyse_last_report(
             error_sections.append(_AlertSection('Network-wide drop', drop_lines))
 
         if report.tripNOK_NOJP_no > 0:
-            unmatched_count = _format_message_count(report.tripNOK_NOJP_no)
-            unmatched_lines = [
-                f'Found {unmatched_count} GTFS-RT messages with no matching trip among GO-Realtime agencies.',
-            ]
             missing_agency_rows: list[list[str]] = []
             missing_count = 0
             if gtfs_db_path.is_file():
@@ -660,8 +656,6 @@ def _analyse_last_report(
                         missing_count += active_count
                         message_count = _format_message_count(active_count)
                         missing_agency_rows.append([agency_id, agency['agency_name'], message_count])
-            else:
-                unmatched_lines.append(f'Could not check agency membership because {report.gtfs_db_filename} is unavailable.')
 
             if missing_agency_rows:
                 missing_count_text = _format_message_count(missing_count)
@@ -670,8 +664,6 @@ def _analyse_last_report(
                     lines=[f'Found {missing_count_text} active GTFS-RT messages from agencies missing from GO-Realtime.'],
                     table=_AgencyTable(['Agency ID', 'Name', 'Messages'], missing_agency_rows),
                 ))
-            else:
-                error_sections.append(_AlertSection('Trip mismatch', unmatched_lines))
 
         if abs(report.gtfs_rt_age) > 60:
             error_sections.append(_AlertSection(
