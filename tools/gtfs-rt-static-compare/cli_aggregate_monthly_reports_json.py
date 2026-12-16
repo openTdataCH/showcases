@@ -266,13 +266,20 @@ def _compute_and_save_monthly_report(app_config: Any, report_filter_ym: str, map
         log_message(f'... saved {report_ym} to {monthly_report_path.name}')
     # loop months
 
-def _format_error_email(error_message: str) -> str:
+def _format_message_count(count: int) -> str:
+    count_text = f'{count:,}'
+    formatted_count = count_text.replace(',', "'")
+    return formatted_count
+
+
+def _format_error_email(error_message_lines: list[str]) -> str:
+    error_message_html = '<br>\n'.join(escape(line) for line in error_message_lines)
     email_html = (
         '<!doctype html>\n'
         '<html><body>\n'
         '<h2>GTFS-RT -static compare issue</h2>\n'
         '<p>Open dashboard <a href="https://gtfs-rt.ch">https://gtfs-rt.ch</a></p>\n'
-        f'<p>{escape(error_message)}</p>\n'
+        f'<p>{error_message_html}</p>\n'
         '</body></html>'
     )
     return email_html
@@ -298,21 +305,35 @@ def _analyse_last_report(map_reports: dict[str, GTFS_RT_Static_Report_Metadata],
         return
     
     report = map_reports.get(report_now_f)
-    error_message = None
+    error_message_lines: list[str] = []
     if report is None:
-        error_message = f'ERROR - cant find {report_now_f} report, is GTFS-RT endpoint working?'
+        error_message_lines.append(f'ERROR - cant find {report_now_f} report, is GTFS-RT endpoint working?')
     else:
         if report_compare.compare_type == 'w_p':
-            error_message = f'ERROR - DROP detected in number of GTFS-RT items'
+            active_count = _format_message_count(report.total_active_rows_no)
+            drop_line = _format_message_count(round(report_compare.drop_line))
+            error_message_lines = [
+                f'Found {active_count} active GTFS-RT messages.',
+                f'The drop line is {drop_line} messages.',
+                '',
+                f'Previous working-day counts at {report_hr:02d}:00',
+            ]
+            for previous_day, previous_count in report_compare.map_days.items():
+                error_message_lines.append(f'{previous_day} — {_format_message_count(previous_count)}')
 
         if report.tripNOK_NOJP_no > 0:
-            error_message = f'ERROR - GTFS-RT / -static is out of sync, discovered {report.tripNOK_NOJP_no} items not in GTFS-static'
+            unmatched_count = _format_message_count(report.tripNOK_NOJP_no)
+            error_message_lines = [
+                f'ERROR - GTFS-RT / -static is out of sync, discovered {unmatched_count} items not in GTFS-static',
+            ]
 
         if abs(report.gtfs_rt_age) > 60:
-            error_message = f'ERROR - GTFS-RT age is greater than 60 seconds: {report.gtfs_rt_age}'
+            error_message_lines = [
+                f'ERROR - GTFS-RT age is greater than 60 seconds: {report.gtfs_rt_age}',
+            ]
 
-    if error_message is not None:
-        raise SystemExit(_format_error_email(error_message))
+    if error_message_lines:
+        raise SystemExit(_format_error_email(error_message_lines))
 
 def main():
     app_path = Path(os.path.realpath(__file__)).parent
