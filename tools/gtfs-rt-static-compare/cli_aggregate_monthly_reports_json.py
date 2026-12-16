@@ -9,6 +9,7 @@ from html import escape
 from pathlib import Path
 
 from typing import Any, List, Optional, TypedDict, cast
+from urllib.parse import urlencode
 
 from statistics import mean, median
 
@@ -279,7 +280,7 @@ def _format_message_count(count: int) -> str:
 
 
 @dataclass
-class _AlertTable:
+class _AgencyTable:
     headers: list[str]
     rows: list[list[str]]
 
@@ -287,15 +288,18 @@ class _AlertTable:
 @dataclass
 class _AlertSection:
     lines: list[str]
-    table: Optional[_AlertTable] = None
+    table: Optional[_AgencyTable] = None
 
 
-def _format_alert_table(table: _AlertTable) -> str:
+def _format_agency_table(table: _AgencyTable) -> str:
     headers_html = ''.join(f'<th scope="col" align="left">{escape(header)}</th>' for header in table.headers)
     rows_html: list[str] = []
     for row in table.rows:
-        cells_html = ''.join(f'<td>{escape(value)}</td>' for value in row)
-        rows_html.append(f'<tr>{cells_html}</tr>')
+        agency_id = row[0]
+        agency_query = urlencode({'agency': agency_id})
+        agency_link = f'<a href="https://gtfs-rt.ch/?{agency_query}">{escape(agency_id)}</a>'
+        cells_html = ''.join(f'<td>{escape(value)}</td>' for value in row[1:])
+        rows_html.append(f'<tr><td>{agency_link}</td>{cells_html}</tr>')
     body_html = '\n'.join(rows_html)
     table_html = (
         '<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse;">\n'
@@ -312,7 +316,7 @@ def _format_error_email(error_sections: list[_AlertSection]) -> str:
         lines_html = '<br>\n'.join(escape(line) for line in section.lines)
         section_html = f'<p>{lines_html}</p>'
         if section.table is not None:
-            section_html += '\n' + _format_alert_table(section.table)
+            section_html += '\n' + _format_agency_table(section.table)
         sections_html.append(section_html)
     error_message_html = '\n<hr>\n'.join(sections_html)
     email_html = (
@@ -383,7 +387,7 @@ def _agency_coverage_error(
 
     section = _AlertSection(
         lines=['Realtime coverage fell below half the previous working-day average for these agencies.'],
-        table=_AlertTable(['Agency ID', 'Active RT / Scheduled', 'Coverage', 'Previous average'], agency_rows),
+        table=_AgencyTable(['Agency ID', 'Active RT / Scheduled', 'Coverage', 'Previous average'], agency_rows),
     )
     return section
 
@@ -453,7 +457,7 @@ def _analyse_last_report(
                 missing_count_text = _format_message_count(missing_count)
                 error_sections.append(_AlertSection(
                     lines=[f'Found {missing_count_text} active GTFS-RT messages from agencies missing from GO-Realtime.'],
-                    table=_AlertTable(['Agency ID', 'Name', 'Messages'], missing_agency_rows),
+                    table=_AgencyTable(['Agency ID', 'Name', 'Messages'], missing_agency_rows),
                 ))
             else:
                 error_sections.append(_AlertSection(unmatched_lines))
