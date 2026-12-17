@@ -415,6 +415,7 @@ class _AgencyTable:
     headers: list[str]
     rows: list[list[str]]
     map_links: Optional[dict[str, str]] = None
+    footnote: Optional[str] = None
 
 
 @dataclass
@@ -448,6 +449,9 @@ def _format_agency_table(table: _AgencyTable) -> str:
         f'<tbody>\n{body_html}\n</tbody>\n'
         '</table>'
     )
+    if table.footnote is not None:
+        footnote_html = escape(table.footnote)
+        table_html += f'\n<p><small>{footnote_html}</small></p>'
     return table_html
 
 
@@ -593,6 +597,10 @@ def _agency_coverage_error(
             headers=['Agency ID', 'Name', 'Map', 'Active RT / Scheduled', 'Coverage', 'Previous average'],
             rows=agency_rows,
             map_links=map_links,
+            footnote=(
+                f'Agencies with {MIN_AGENCY_SCHEDULED_TRIPS} or fewer scheduled trips '
+                'active at the report time are excluded.'
+            ),
         ),
     )
     return section
