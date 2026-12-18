@@ -10,8 +10,6 @@ Repository structure:
 | App / Repo Path | Description / Demo URL |
 |-|-|
 | Atlas-Lines compare GTFS-Routes <br/> [./apps/atlas-routes-compare-gtfs](./apps/atlas-routes-compare-gtfs/) | Visualize and compare Atlas line with GTFS routes.txt dataset <br/> https://tools.opentransportdata.swiss/atlas-route-compare-gtfs/ |
-| GTFS-RT -static Report <br/> [./apps/gtfs-rt-static-report](./apps/gtfs-rt-static-report/) | Visualize the monthly comparison between GTFS-RT and GTFS static datasets <br/> https://tools.opentransportdata.swiss/gtfs-rt-static-report/ |
-| GTFS-RT Status <br/> [./apps/gtfs-rt-status](./apps/gtfs-rt-status/) | Visualize the current comparison between GTFS-RT and GTFS static datasets <br/> https://tools.opentransportdata.swiss/gtfs-rt-status/ |
 | GTFS-static query API <br/> [./apps/gtfs-query](./apps/gtfs-query) | GTFS-static query API built on top of current dataset <br/> https://github.com/openTdataCH/showcases/tree/develop/apps/gtfs-query |
 | GTFS - HRDF Compare <br/> [./tools/gtfs-hrdf-compare/](./tools/gtfs-hrdf-compare/) | CLI tool that compares GTFS and HRDF datasets <br/> https://github.com/openTdataCH/showcases/blob/develop/tools/gtfs-hrdf-compare |
 | GTFS Datasets Compare <br/> [./tools/gtfs-hrdf-compare/](./tools/gtfs-prev-compare/) | CLI tool that compares 2 GTFS datasets <br/> https://github.com/openTdataCH/showcases/blob/develop/tools/gtfs-prev-compare |
