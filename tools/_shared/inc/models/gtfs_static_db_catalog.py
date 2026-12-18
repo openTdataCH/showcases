@@ -67,6 +67,7 @@ class GTFS_Static_Catalog_Report:
         # loop items
 
         return None
+
     def compute_item_for_report(self, report_ymdh: str):
         report_ymd = report_ymdh[0:10]
         report_h_f = report_ymdh[11:13]
