@@ -23,6 +23,13 @@ class DayTripData(TypedDict):
     map_route_agency: Dict[str, str]
     map_agency_ids: Dict[str, bool]
 
+class _CalendarRangeRow(TypedDict):
+    start_date: str
+    end_date: str
+
+class ServiceDateOutOfRangeError(ValueError):
+    """The static timetable does not cover a requested service date."""
+
 def format_day(day: date) -> str:
     day_f = day.strftime('%Y-%m-%d')
     return day_f
@@ -35,13 +42,14 @@ class GTFS_DB:
     _map_sql_paths: Dict[str, Path]
 
     start_day: date
+    end_day: date
     gtfs_day: date
     
     def __init__(self, db_path: Path, map_resource_paths: Dict[str, Any] = {}):
         self._db = SQLiteDBEngine(db_path)
         
         self.map_routes = {}
-        self.start_day = self._compute_start_date()
+        self.start_day, self.end_day = self._load_calendar_range()
         self.gtfs_day = parse_gtfs_day(db_path.name)
 
         gtfs_static_query_cache_path_s = map_resource_paths.get('gtfs_static_query_cache_path', None)
@@ -54,13 +62,13 @@ class GTFS_DB:
         for key, path_s in map_sql_paths.items():
             self._map_sql_paths[key] = Path(path_s)
 
-    def _compute_start_date(self):
-        sql = 'SELECT start_date FROM calendar LIMIT 1'
-        rows = self._db.query(sql)
-        start_date_s = rows[0]['start_date']
-        start_date = parse_gtfs_day(start_date_s)
-
-        return start_date
+    def _load_calendar_range(self) -> tuple[date, date]:
+        sql = 'SELECT start_date, end_date FROM calendar LIMIT 1'
+        rows: list[_CalendarRangeRow] = self._db.query(sql)
+        calendar_range = rows[0]
+        start_day = parse_gtfs_day(calendar_range['start_date'])
+        end_day = parse_gtfs_day(calendar_range['end_date'])
+        return start_day, end_day
             
     def init_lookups(self):
         gtfs_routes_db = self._load_gtfs_table('routes', map_by_field='route_id')
@@ -95,6 +103,12 @@ class GTFS_DB:
         return res_json
 
     def compute_day_data(self, day: date) -> DayTripData:
+        if not self.start_day <= day <= self.end_day:
+            raise ServiceDateOutOfRangeError(
+                f'GTFS-static database {self._db.db_path.name} does not cover service date {day}. '
+                f'Calendar range: {self.start_day} to {self.end_day}.'
+            )
+
         db_day_f = format_day(self.gtfs_day)
         gtfs_day_f = format_day(day)
         data_cache_filename = f'trip_day_data__v2__db_{db_day_f}__day_{gtfs_day_f}.json'

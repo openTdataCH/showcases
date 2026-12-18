@@ -8,7 +8,7 @@ from typing import List
 from datetime import datetime
 
 from compare_gtfs_rt_static.gtfs_controller import GTFS_Controller
-from compare_gtfs_rt_static.gtfs_db import GTFS_DB, DayTripData
+from compare_gtfs_rt_static.gtfs_db import GTFS_DB, DayTripData, ServiceDateOutOfRangeError
 from compare_gtfs_rt_static.helpers.json_helpers import load_json_from_file
 from compare_gtfs_rt_static.models.gtfs_rt_response import GTFS_RT_Response
 from compare_gtfs_rt_static.helpers.log_helpers import format_path, log_message
@@ -109,13 +109,17 @@ def main():
                 start_dates.add(gtfs_controller.parse_trip_start_date(entity.tripUpdate.trip.startDate))
 
             file_map_day_data_trips: dict[str, DayTripData] = {}
-            for start_date in start_dates:
-                start_date_f = start_date.isoformat()
-                day_data_key = f'{gtfs_day}-{start_date_f}'
-                if day_data_key not in map_day_data_trips:
-                    log_message(f'... loading GTFS day trips for DB:{gtfs_day} in day:{start_date_f}')
-                    map_day_data_trips[day_data_key] = gtfs_db.compute_day_data(start_date)
-                file_map_day_data_trips[start_date_f] = map_day_data_trips[day_data_key]
+            try:
+                for start_date in start_dates:
+                    start_date_f = start_date.isoformat()
+                    day_data_key = f'{gtfs_day}-{start_date_f}'
+                    if day_data_key not in map_day_data_trips:
+                        log_message(f'... loading GTFS day trips for DB:{gtfs_day} in day:{start_date_f}')
+                        map_day_data_trips[day_data_key] = gtfs_db.compute_day_data(start_date)
+                    file_map_day_data_trips[start_date_f] = map_day_data_trips[day_data_key]
+            except ServiceDateOutOfRangeError as error:
+                log_message(f'Skipping {gtfs_rt_file_path.name}: {error}')
+                continue
 
             gtfs_controller.compare_gtfs_rt_from_file(
                 gtfs_rt_response, file_dt, gtfs_rt_file_path, 
