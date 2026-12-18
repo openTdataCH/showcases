@@ -431,7 +431,7 @@ def _format_agency_table(table: _AgencyTable) -> str:
     for row in table.rows:
         agency_id = row[0]
         agency_query = urlencode({'agency': agency_id})
-        agency_link = f'<a href="https://gtfs-rt.ch/?{agency_query}">Open in dashboard</a>'
+        agency_link = f'<a href="https://opentdatach.github.io/gtfs-rt-monitor/?{agency_query}">Open in dashboard</a>'
         cells_html = f'<td>{escape(agency_id)} ({agency_link})</td>'
         cells_html += f'<td>{escape(row[1])}</td>'
         if table.map_links is not None:
