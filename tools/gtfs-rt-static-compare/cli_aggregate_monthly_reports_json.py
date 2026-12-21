@@ -433,10 +433,10 @@ def _format_previous_counts(counts: dict[str, int]) -> str:
         count_html = escape(_format_message_count(count))
         rows_html.append(
             f'<tr><th scope="row" align="left" style="font-weight: normal;">{day_html}</th>'
-            f'<td align="right">{count_html}</td></tr>'
+            f'<td align="right" style="padding-left: 8px;">{count_html}</td></tr>'
         )
     body_html = '\n'.join(rows_html)
-    table_html = f'<table cellpadding="4" cellspacing="0">\n<tbody>\n{body_html}\n</tbody>\n</table>'
+    table_html = f'<table cellpadding="0" cellspacing="0">\n<tbody>\n{body_html}\n</tbody>\n</table>'
     return table_html
 
 
@@ -483,9 +483,11 @@ def _format_error_email(error_sections: list[_AlertSection]) -> str:
     sections_html: list[str] = []
     for section in error_sections:
         lines_html = '<br>\n'.join(escape(line) for line in section.lines)
-        section_html = f'<p>{lines_html}</p>'
-        if section.previous_counts is not None:
-            section_html += '\n' + _format_previous_counts(section.previous_counts)
+        if section.previous_counts is None:
+            section_html = f'<p>{lines_html}</p>'
+        else:
+            section_html = f'<p style="margin-bottom: 0;">{lines_html}</p>\n'
+            section_html += _format_previous_counts(section.previous_counts)
         if section.table is not None:
             section_html += '\n' + _format_agency_table(section.table)
         sections_html.append(section_html)
