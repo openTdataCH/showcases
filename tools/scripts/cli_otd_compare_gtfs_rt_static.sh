@@ -16,15 +16,34 @@ symlink_latest $LOGFILE
 DETAIL_REPORT_DATE_F=$(printf '%s\n' "$LOGFILE" | grep -Eo '[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}')
 DETAIL_REPORT_URL="https://tools.opentransportdata.swiss/gtfs-rt-static-report/detail/$DETAIL_REPORT_DATE_F.json"
 
-echo "GTFS-RT -static compare issue"
-echo "Report(overview)  : https://tools.opentransportdata.swiss/gtfs-rt-static-report/"
-echo "Report(by agency) : $DETAIL_REPORT_URL"
-echo ""
+_run_comparison() {
+    echo "Step 1/2: running cli_compare_latest.py ..." >>"$LOGFILE"
+    if "$PYTHON_PATH" "$TOOL_FOLDER_PATH/cli_compare_latest.py" >>"$LOGFILE"; then
+        echo "" >>"$LOGFILE"
+    else
+        return "$?"
+    fi
 
-echo "Step 1/2: running cli_compare_latest.py ..."
-$PYTHON_PATH $TOOL_FOLDER_PATH/cli_compare_latest.py >>"$LOGFILE"
-echo ""
+    echo "Step 2/2: running cli_aggregate_monthly_reports_json.py ..." >>"$LOGFILE"
+    "$PYTHON_PATH" "$TOOL_FOLDER_PATH/cli_aggregate_monthly_reports_json.py" --check-errors >>"$LOGFILE"
+}
 
-echo "Step 2/2: running cli_aggregate_monthly_reports_json.py ..."
-$PYTHON_PATH $TOOL_FOLDER_PATH/cli_aggregate_monthly_reports_json.py --check-errors >>"$LOGFILE"
-echo ""
+_render_html_report() {
+    local report
+    report=$(cat)
+    if [[ "$report" == 'Subject: GTFS-RT monitor: '* ]]; then
+        printf '%s\n' "$report"
+        return
+    fi
+
+    printf '%s\n' 'Subject: GTFS-RT monitor: Hourly Report Issue' \
+        'MIME-Version: 1.0' 'Content-Type: text/html; charset=UTF-8' \
+        'Content-Transfer-Encoding: 8bit' ''
+    printf '%s\n' '<!doctype html>' '<html><body>' \
+        '<p>The GTFS-RT hourly monitor found a processing issue.</p>' \
+        '<pre style="white-space: pre-wrap;">'
+    printf '%s\n' "$report" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+    printf '%s\n' '</pre>' '</body></html>'
+}
+
+_run_comparison 2>&1 | _render_html_report
