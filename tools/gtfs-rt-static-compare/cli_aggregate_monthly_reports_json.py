@@ -423,29 +423,53 @@ class _AlertSection:
     subject_suffix: str
     lines: list[str]
     table: Optional[_AgencyTable] = None
+    previous_counts: Optional[dict[str, int]] = None
+
+
+def _format_previous_counts(counts: dict[str, int]) -> str:
+    rows_html: list[str] = []
+    for day, count in counts.items():
+        day_html = escape(day)
+        count_html = escape(_format_message_count(count))
+        rows_html.append(
+            f'<tr><th scope="row" align="left" style="font-weight: normal;">{day_html}</th>'
+            f'<td align="right">{count_html}</td></tr>'
+        )
+    body_html = '\n'.join(rows_html)
+    table_html = f'<table cellpadding="4" cellspacing="0">\n<tbody>\n{body_html}\n</tbody>\n</table>'
+    return table_html
 
 
 def _format_agency_table(table: _AgencyTable) -> str:
-    headers_html = ''.join(f'<th scope="col" align="left">{escape(header)}</th>' for header in table.headers)
+    headers_html = '\n'.join(f'<th scope="col" align="left">{escape(header)}</th>' for header in table.headers)
     rows_html: list[str] = []
     for row in table.rows:
         agency_id = row[0]
         agency_query = urlencode({'agency': agency_id})
         agency_link = f'<a href="https://opentdatach.github.io/gtfs-rt-monitor/?{agency_query}">Open in dashboard</a>'
-        cells_html = f'<td>{escape(agency_id)} ({agency_link})</td>'
-        cells_html += f'<td>{escape(row[1])}</td>'
+        values_html = [f'{escape(agency_id)} ({agency_link})', escape(row[1])]
         if table.map_links is not None:
             map_url = table.map_links.get(agency_id)
             if map_url is None:
-                cells_html += '<td>—</td>'
+                values_html.append('—')
             else:
-                cells_html += f'<td><a href="{escape(map_url)}">Open map</a></td>'
-        cells_html += ''.join(f'<td>{escape(value)}</td>' for value in row[2:])
-        rows_html.append(f'<tr>{cells_html}</tr>')
+                values_html.append(f'<a href="{escape(map_url)}">Open map</a>')
+        values_html.extend(escape(value) for value in row[2:])
+
+        cells: list[str] = []
+        for header, value_html in zip(table.headers, values_html):
+            label_html = escape(header)
+            cells.append(
+                f'<td><strong class="mobile-label" style="display: none;">{label_html}: </strong>\n'
+                f'{value_html}</td>'
+            )
+        cells_html = '\n'.join(cells)
+        rows_html.append(f'<tr>\n{cells_html}\n</tr>')
     body_html = '\n'.join(rows_html)
     table_html = (
-        '<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse;">\n'
-        f'<thead><tr>{headers_html}</tr></thead>\n'
+        '<table class="agency-table" width="100%" border="1" cellpadding="6" cellspacing="0"\n'
+        ' style="width: 100%; table-layout: fixed; border-collapse: collapse; word-wrap: break-word;">\n'
+        f'<thead><tr>\n{headers_html}\n</tr></thead>\n'
         f'<tbody>\n{body_html}\n</tbody>\n'
         '</table>'
     )
@@ -460,6 +484,8 @@ def _format_error_email(error_sections: list[_AlertSection]) -> str:
     for section in error_sections:
         lines_html = '<br>\n'.join(escape(line) for line in section.lines)
         section_html = f'<p>{lines_html}</p>'
+        if section.previous_counts is not None:
+            section_html += '\n' + _format_previous_counts(section.previous_counts)
         if section.table is not None:
             section_html += '\n' + _format_agency_table(section.table)
         sections_html.append(section_html)
@@ -469,7 +495,20 @@ def _format_error_email(error_sections: list[_AlertSection]) -> str:
         issue_label = 'issues'
     email_html = (
         '<!doctype html>\n'
-        '<html><body>\n'
+        '<html lang="en"><head>\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '<meta name="format-detection" content="telephone=no">\n'
+        '<style>\n'
+        'a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; }\n'
+        '@media (max-width: 600px) {\n'
+        '  .agency-table, .agency-table tbody, .agency-table tr, .agency-table td { display: block; }\n'
+        '  .agency-table, .agency-table td { border: 0; }\n'
+        '  .agency-table thead { display: none; }\n'
+        '  .agency-table tr { border: 1px solid #aaa; margin-bottom: 12px; padding: 4px; }\n'
+        '  .agency-table .mobile-label { display: inline !important; }\n'
+        '}\n'
+        '</style></head>\n'
+        '<body style="margin: 0; padding: 16px; font: 16px/1.5 Arial, sans-serif;">\n'
         f'<p>The GTFS-RT hourly monitor found the following {issue_label}:</p>\n'
         '<hr>\n'
         f'{error_message_html}\n'
@@ -649,9 +688,7 @@ def _analyse_last_report(
                 '',
                 f'Previous working-day counts at {report_hr:02d}:00',
             ]
-            for previous_day, previous_count in report_compare.map_days.items():
-                drop_lines.append(f'{previous_day} — {_format_message_count(previous_count)}')
-            error_sections.append(_AlertSection('Network-wide drop', drop_lines))
+            error_sections.append(_AlertSection('Network-wide drop', drop_lines, previous_counts=report_compare.map_days))
 
         if report.tripNOK_NOJP_no > 0:
             missing_agency_rows: list[list[str]] = []
@@ -688,8 +725,9 @@ def _analyse_last_report(
         subject_suffix = ' + '.join(section.subject_suffix for section in error_sections)
         email_message = EmailMessage()
         email_message['Subject'] = f'GTFS-RT monitor: {subject_suffix}'
-        email_message.set_content(_format_error_email(error_sections), subtype='html', cte='quoted-printable')
-        raise SystemExit(email_message.as_string())
+        email_message.set_content(_format_error_email(error_sections), subtype='html', cte='8bit')
+        sys.stderr.buffer.write(email_message.as_bytes())
+        raise SystemExit(1)
 
 def main():
     app_path = Path(os.path.realpath(__file__)).parent
